@@ -1,0 +1,2765 @@
+-- ===== WHITELIST POR USERID =====
+local ALLOWED_IDS = {
+    [11193523075] = true,
+    [7145723839] = true,
+    [12036176785] = true,
+}
+
+local PlayersSvc = game:GetService("Players")
+local LPlayer = PlayersSvc.LocalPlayer
+while not LPlayer do
+    task.wait()
+    LPlayer = PlayersSvc.LocalPlayer
+end
+
+if not ALLOWED_IDS[LPlayer.UserId] then
+    pcall(function()
+        LPlayer:Kick("Você não é permitido.")
+    end)
+    return
+end
+
+local ENV = (typeof(getgenv) == "function" and getgenv()) or _G
+if ENV.DragonHubLite_Unload then
+    pcall(ENV.DragonHubLite_Unload)
+    ENV.DragonHubLite_Unload = nil
+end
+
+local okUI, WindUI = pcall(function()
+    return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+end)
+if not okUI or not WindUI then
+    warn("[Dragon Hub X Lite] Falha ao carregar o WindUI:", WindUI)
+    return
+end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local ContentProvider = game:GetService("ContentProvider")
+local TextChatService = game:GetService("TextChatService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+
+local LP = Players.LocalPlayer
+local WS = workspace
+local Heartbeat, Stepped = RunService.Heartbeat, RunService.Stepped
+local V3, CF, ZERO = Vector3.new, CFrame.new, Vector3.zero
+local clamp, floor, abs, cos, sin, exp = math.clamp, math.floor, math.abs, math.cos, math.sin, math.exp
+local pi2 = math.pi * 2
+local clock = os.clock
+local PR = Enum.AnimationPriority
+local HST = Enum.HumanoidStateType
+local RFT = Enum.RaycastFilterType
+local HRT = Enum.HumanoidRigType
+
+local ORB_SPEED = 68
+local ORB_RADIUS = 1
+local ORB_DELAY = 0.1
+local ORB_MIN_FRAMES = 4
+local ORB_SPIN = 50000
+local DK_SPIN = 50000
+local SPEED_MAX = 67
+local DK_TILT_LIMIT = 0.95
+
+local KFC_LEAD = 1            -- previsão do movimento do alvo (0 desliga)
+local KFC_FREEZE_PAD = 0.1    -- quanto antes do fim o "Atrás Fofo" trava (segundos)
+local KFC_ANIM_DEFAULT = 1.5
+local KFC_ANIM_MIN = 1
+local KFC_ANIM_MAX = 3
+local KFC_TP_DIST = 15
+local HUG_DIST = 1
+local KFC_EMOTE = {
+    Behind = 126680028271116,
+    Sit = 126614732606871,
+    Front = 126614732606871,
+    ["Cute Behind"] = 125491951751014,
+    ["Cute Front"] = 74625602049064,
+    ["Hug Front"] = 74625602049064,
+    ["Hug Haruzinha"] = 124525279306515,
+}
+local KFC_MODE_OF = {
+    ["Atrás"] = "Behind",
+    ["Sentar"] = "Sit",
+    ["Frente"] = "Front",
+    ["Atrás Fofo"] = "Cute Behind",
+    ["Frente Fofo"] = "Cute Front",
+}
+
+local function weakSet()
+    return setmetatable({}, { __mode = "k" })
+end
+
+local Maid = {}
+Maid.__index = Maid
+
+local function newMaid()
+    return setmetatable({ items = {} }, Maid)
+end
+
+function Maid:add(item)
+    self.items[#self.items + 1] = item
+    return item
+end
+
+function Maid:clean()
+    for i = #self.items, 1, -1 do
+        local it = self.items[i]
+        self.items[i] = nil
+        local t = typeof(it)
+        if t == "RBXScriptConnection" then
+            it:Disconnect()
+        elseif t == "Instance" then
+            pcall(it.Destroy, it)
+        elseif t == "function" then
+            pcall(it)
+        end
+    end
+end
+
+local GM = newMaid()
+
+local function notify(content)
+    pcall(function()
+        WindUI:Notify({ Title = "Dragon Hub X Lite", Content = content, Duration = 4 })
+    end)
+end
+
+local function safeParent(inst)
+    pcall(function()
+        inst.Parent = (typeof(gethui) == "function" and gethui()) or CoreGui
+    end)
+    if not inst.Parent then
+        inst.Parent = LP:WaitForChild("PlayerGui")
+    end
+end
+
+local function isPress(i)
+    local t = i.UserInputType
+    return t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1
+end
+
+local Char = { model = nil, hum = nil, root = nil, animator = nil, token = 0 }
+local charMaid = newMaid()
+
+local function getHum()
+    local h = Char.hum
+    if h and h.Parent then return h end
+    return nil
+end
+
+local function getRoot()
+    local r = Char.root
+    if r and r.Parent then return r end
+    return nil
+end
+
+local AV = { on = false, part = nil, y = 0, conn = nil, hold = 0, nextCheck = 0 }
+
+local ORB = {
+    on = false,
+    mode = nil,
+    target = nil,
+    selected = nil,
+    angle = 0,
+    lastSwitch = 0,
+    frames = 0,
+    retryAt = 0,
+    queue = {},
+    visited = weakSet(),
+    exceptionOn = false,
+    exceptions = {},
+}
+
+local DK_ACTIVE = false
+local speedValue, speedSet = 16, false
+
+local KFC = {
+    on = false,
+    hug = false,
+    mode = "Behind",
+    target = nil,
+    lastChar = nil,
+    snap = true,
+    fx = 0,
+    fz = -1,
+    sy = nil,
+    cf = nil,
+    holding = false,
+    peerActive = false,
+    peerNext = 0,
+    tracks = {},
+    anims = {},
+    track = nil,
+    trackId = nil,
+    loading = nil,
+    token = 0,
+    nextCheck = 0,
+    savedAuto = nil,
+    dist = KFC_ANIM_DEFAULT,
+}
+
+local function kfcMode()
+    if KFC.kind == "haru" then return "Hug Haruzinha" end
+    return KFC.hug and "Hug Front" or KFC.mode
+end
+
+local function orbIsException(p)
+    if not ORB.exceptionOn or p == nil then return false end
+    return ORB.exceptions[p.Name] == true
+end
+
+local function applySpeed()
+    local h = getHum()
+    if not h or not speedSet or DK_ACTIVE or ORB.on then return end
+    local target = clamp(speedValue, 1, SPEED_MAX)
+    if h.WalkSpeed ~= target then
+        h.WalkSpeed = target
+    end
+end
+
+local SPEED_GAP = 0.1
+local speedLast, speedQueued = 0, false
+
+local function onSpeedChanged()
+    if speedQueued then return end
+    local wait = SPEED_GAP - (clock() - speedLast)
+    if wait <= 0 then
+        speedLast = clock()
+        applySpeed()
+    else
+        speedQueued = true
+        task.delay(wait, function()
+            speedQueued = false
+            speedLast = clock()
+            applySpeed()
+        end)
+    end
+end
+
+local Protected = weakSet()
+
+local EMOTE_PR = {
+    [PR.Action] = true,
+    [PR.Action2] = true,
+    [PR.Action3] = true,
+    [PR.Action4] = true,
+}
+
+local LOCO = {
+    idle = true, walk = true, run = true, jump = true, fall = true, climb = true,
+    sit = true, swim = true, swimidle = true, toolnone = true, toolslash = true, toollunge = true,
+}
+
+local function isEmote(track)
+    if Protected[track] then return false end
+    local pr = track.Priority
+    if pr == PR.Idle or pr == PR.Movement then return false end
+    if EMOTE_PR[pr] then return true end
+    local ok, name = pcall(function() return track.Animation.Parent.Name end)
+    if ok and name and LOCO[name:lower()] then return false end
+    return true
+end
+
+-- Loop único: uma só conexão Stepped que chama apenas o que está ativo.
+local LOOP = { conn = nil, noclip = false, dk = false, orb = false }
+local orbStep, dkSpinStep, ncStep
+
+local function loopStep(_, dt)
+    if LOOP.orb then orbStep(dt) end
+    if LOOP.dk then dkSpinStep() end
+    if LOOP.noclip then ncStep() end
+end
+
+local function loopRefresh()
+    local any = LOOP.orb or LOOP.dk or LOOP.noclip
+    if any then
+        if not LOOP.conn then LOOP.conn = Stepped:Connect(loopStep) end
+    elseif LOOP.conn then
+        LOOP.conn:Disconnect()
+        LOOP.conn = nil
+    end
+end
+
+local NC = { src = {}, list = {}, idx = {}, orig = weakSet(), touch = weakSet(), touchOff = false }
+local KEEP_COLLIDE = { HumanoidRootPart = true, Torso = true, UpperTorso = true, LowerTorso = true }
+local LIGHT = weakSet()
+
+local CLR = {}
+local CLR_SIZE = V3(8, 10, 8)
+local CLR_STEP_MOVING = 0.09
+local CLR_STEP_IDLE_MAX = 0.3
+local clrNext = 0
+local clrStepCur = CLR_STEP_MOVING
+local clrLastPos = nil
+local CLR_TMP = { ground = {}, want = {} }
+local clrOverlap = OverlapParams.new()
+clrOverlap.FilterType = RFT.Exclude
+local clrRay = RaycastParams.new()
+clrRay.FilterType = RFT.Exclude
+local GROUND_OFFSETS = { V3(0, 0, 0), V3(1.2, 0, 1.2), V3(-1.2, 0, 1.2), V3(1.2, 0, -1.2), V3(-1.2, 0, -1.2) }
+
+local function isPlayerPart(p)
+    local m = p
+    for _ = 1, 4 do
+        if not m then return false end
+        if Players:GetPlayerFromCharacter(m) then return true end
+        m = m.Parent
+    end
+    return false
+end
+
+local function ncTrack(p)
+    if p:IsA("BasePart") and not NC.idx[p] then
+        local n = #NC.list + 1
+        NC.list[n] = p
+        NC.idx[p] = n
+        NC.orig[p] = p.CanCollide
+        NC.touch[p] = p.CanTouch
+    end
+end
+
+local function ncUntrack(p)
+    local i = NC.idx[p]
+    if not i then return end
+    local list = NC.list
+    local n = #list
+    local last = list[n]
+    list[i] = last
+    NC.idx[last] = i
+    list[n] = nil
+    NC.idx[p] = nil
+
+    local o, t = NC.orig[p], NC.touch[p]
+    NC.orig[p], NC.touch[p] = nil, nil
+    if o ~= nil and LOOP.noclip then
+        pcall(function() p.CanCollide = o end)
+    end
+    if t ~= nil and NC.touchOff then
+        pcall(function() p.CanTouch = t end)
+    end
+    local l = LIGHT[p]
+    if l then
+        LIGHT[p] = nil
+        pcall(function()
+            p.CanTouch = l[1]
+            p.CanQuery = l[2]
+        end)
+    end
+end
+
+local function restoreClearance()
+    for p, o in pairs(CLR) do
+        if p.Parent then
+            p.CanCollide = o[1]
+            p.CanTouch = o[2]
+        end
+        CLR[p] = nil
+    end
+    clrNext = 0
+    clrStepCur = CLR_STEP_MOVING
+    clrLastPos = nil
+end
+
+local CLR_FILTER_BUF = { nil, nil }
+
+local function clrFilter()
+    local n = 0
+    if Char.model then n = n + 1; CLR_FILTER_BUF[n] = Char.model end
+    if AV.part then n = n + 1; CLR_FILTER_BUF[n] = AV.part end
+    for i = n + 1, #CLR_FILTER_BUF do CLR_FILTER_BUF[i] = nil end
+    return CLR_FILTER_BUF
+end
+
+local function ncClear(root, h)
+    local now = clock()
+    if now < clrNext then return end
+
+    local pos = root.Position
+
+    if clrLastPos then
+        if (pos - clrLastPos).Magnitude > 1 then
+            clrStepCur = CLR_STEP_MOVING
+        else
+            clrStepCur = math.min(clrStepCur * 1.4, CLR_STEP_IDLE_MAX)
+        end
+    end
+    clrLastPos = pos
+    clrNext = now + clrStepCur
+
+    local filter = clrFilter()
+    clrOverlap.FilterDescendantsInstances = filter
+    clrRay.FilterDescendantsInstances = filter
+
+    local reach = h.HipHeight + root.Size.Y / 2 + 1.5
+    local ground, want = CLR_TMP.ground, CLR_TMP.want
+    table.clear(ground)
+    table.clear(want)
+    for i = 1, #GROUND_OFFSETS do
+        local r = WS:Raycast(pos + GROUND_OFFSETS[i], V3(0, -reach, 0), clrRay)
+        if r and r.Instance and not isPlayerPart(r.Instance) then
+            ground[r.Instance] = true
+        end
+    end
+
+    local hits = WS:GetPartBoundsInBox(root.CFrame, CLR_SIZE, clrOverlap)
+    for i = 1, #hits do
+        local p = hits[i]
+        if not ground[p] and not want[p] then
+            want[p] = true
+            if not CLR[p] then
+                CLR[p] = { p.CanCollide, p.CanTouch }
+            end
+            p.CanCollide = false
+            p.CanTouch = false
+        end
+    end
+
+    for p, o in pairs(CLR) do
+        if not want[p] then
+            if p.Parent then
+                p.CanCollide = o[1]
+                p.CanTouch = o[2]
+            end
+            CLR[p] = nil
+        end
+    end
+end
+
+-- Devolve o CanTouch original (antes ficava desligado para sempre).
+local function ncRestoreTouch()
+    for _, p in ipairs(NC.list) do
+        local t = NC.touch[p]
+        if p.Parent and t ~= nil then p.CanTouch = t end
+    end
+    NC.touchOff = false
+end
+
+ncStep = function()
+    local src = NC.src
+    local dropkick = src.dropkick or src.orbit
+    local noTouch = (dropkick or src.kfc) and true or false
+    if NC.touchOff and not noTouch then ncRestoreTouch() end
+    NC.touchOff = noTouch
+
+    local list = NC.list
+    for i = #list, 1, -1 do
+        local p = list[i]
+        if p.Parent then
+            if p.CanCollide then p.CanCollide = false end
+            if noTouch and p.CanTouch then p.CanTouch = false end
+        else
+            ncUntrack(p)
+        end
+    end
+
+    -- Só o Dropkick mexe nas peças do mapa. O No Clip normal altera apenas
+    -- o seu boneco, então o chão nunca é desativado.
+    if dropkick then
+        local root, h = getRoot(), getHum()
+        if root and h then ncClear(root, h) end
+    elseif next(CLR) then
+        restoreClearance()
+    end
+end
+
+local function ncRestore()
+    for _, p in ipairs(NC.list) do
+        local o = NC.orig[p]
+        if p.Parent and o ~= nil then p.CanCollide = o end
+    end
+    if NC.touchOff then ncRestoreTouch() end
+end
+
+local function setNoclip(source, on)
+    NC.src[source] = on or nil
+    local need = next(NC.src) ~= nil
+    if need == LOOP.noclip then return end
+    LOOP.noclip = need
+    if not need then
+        ncRestore()
+        restoreClearance()
+    end
+    loopRefresh()
+end
+
+local function lightenParts()
+    for _, p in ipairs(NC.list) do
+        if p.Parent and not LIGHT[p] then
+            LIGHT[p] = { p.CanTouch, p.CanQuery }
+            p.CanTouch = false
+            if not KEEP_COLLIDE[p.Name] then p.CanQuery = false end
+        end
+    end
+end
+
+local function restoreParts()
+    for p, o in pairs(LIGHT) do
+        if p.Parent then
+            p.CanTouch = o[1]
+            p.CanQuery = o[2]
+        end
+        LIGHT[p] = nil
+    end
+end
+
+local Window = WindUI:CreateWindow({
+    Title = "Dragon Hub X Lite",
+    Icon = "flame",
+    Author = "Haruzinha Queen",
+    Folder = "DragonHubLite",
+    Size = UDim2.fromOffset(480, 360),
+    MinSize = Vector2.new(400, 300),
+    MaxSize = Vector2.new(700, 560),
+    Transparent = false,
+    Theme = "Dark",
+    Resizable = true,
+    SideBarWidth = 150,
+    ScrollBarEnabled = true,
+    KeySystem = {
+        Key = { "AnaJuliaXGabriel", "anajuliaxgabriel", "Zen", "Haruzinha" },
+        Note = "Put the key to acess the hub.",
+        SaveKey = true,
+        MaxAttempts = 3,
+    },
+})
+
+pcall(function()
+    Window:EditOpenButton({
+        Enabled = true,
+        Title = "Dragon Hub X Lite",
+        Icon = "Scale",
+        CornerRadius = UDim.new(1, 0),
+        StrokeThickness = 2,
+        OnlyMobile = false,
+        Draggable = true,
+    })
+end)
+
+if not pcall(function() Window:SetToggleKey(Enum.KeyCode.K) end) then
+    GM:add(UIS.InputBegan:Connect(function(input, gpe)
+        if not gpe and input.KeyCode == Enum.KeyCode.K then
+            pcall(function() Window:Toggle() end)
+        end
+    end))
+end
+
+local PlusTab = Window:Tab({ Title = "Plus", Icon = "House" })
+local PlayerTab = Window:Tab({ Title = "Jogador", Icon = "User" })
+local EspTab = Window:Tab({ Title = "Esp", Icon = "Eye" })
+
+local MOB = { gui = nil, dk = nil, up = nil, down = nil, upHeld = false, downHeld = false }
+
+if UIS.TouchEnabled then
+    MOB.gui = Instance.new("ScreenGui")
+    MOB.gui.Name = "DragonHubMobile"
+    MOB.gui.ResetOnSpawn = false
+    MOB.gui.DisplayOrder = 1000
+    safeParent(MOB.gui)
+    GM:add(MOB.gui)
+
+    local function mkBtn(text, y)
+        local b = Instance.new("TextButton")
+        b.AnchorPoint = Vector2.new(1, 0)
+        b.Position = UDim2.new(1, -10, 0.5, y)
+        b.Size = UDim2.fromOffset(96, 34)
+        b.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.TextColor3 = Color3.fromRGB(255, 255, 255)
+        b.Font = Enum.Font.SourceSans
+        b.TextSize = 17
+        b.Text = text
+        b.Visible = false
+        b.Parent = MOB.gui
+        return b
+    end
+
+    MOB.dk = mkBtn("Dropkick", 0)
+    MOB.up = mkBtn("Up", 30)
+    MOB.down = mkBtn("Down", 60)
+
+    local function hold(btn, key)
+        btn.InputBegan:Connect(function(i)
+            if isPress(i) then MOB[key] = true end
+        end)
+        btn.InputEnded:Connect(function(i)
+            if isPress(i) then MOB[key] = false end
+        end)
+    end
+
+    hold(MOB.up, "upHeld")
+    hold(MOB.down, "downHeld")
+end
+
+local function dkUI(v)
+    if MOB.dk then MOB.dk.Visible = v end
+end
+
+local function avUI(v)
+    if MOB.up then
+        MOB.up.Visible = v
+        MOB.down.Visible = v
+        if not v then
+            MOB.upHeld = false
+            MOB.downHeld = false
+        end
+    end
+end
+
+local DK = {
+    catalog = 98971090775848,
+    key = Enum.KeyCode.G,
+    spin = DK_SPIN,
+    cap = 67,
+    rise = 50,
+    fall = 120,
+    pad = 0.3,
+    cool = 0.2,
+    last = 0,
+    on = false,
+    spinning = false,
+    animId = nil,
+    anim = nil,
+    animator = nil,
+    track = nil,
+    active = nil,
+    fb = nil,
+    token = 0,
+    stopConn = nil,
+    inputConn = nil,
+    savedSpeed = nil,
+    savedAuto = nil,
+    stateHum = nil,
+    savedStates = nil,
+}
+
+local DK_STATES = { HST.FallingDown, HST.Ragdoll }
+
+local groundParams = RaycastParams.new()
+groundParams.FilterType = RFT.Exclude
+
+local DK_GROUND_INTERVAL = 0.08
+local dkGroundCache = false
+local dkGroundNext = 0
+
+dkSpinStep = function()
+    local root, h = getRoot(), getHum()
+    if not root or not h then return end
+    local av = root.AssemblyAngularVelocity
+    if abs(av.Y - DK.spin) > 1 or av.X * av.X + av.Z * av.Z > 1 then
+        root.AssemblyAngularVelocity = V3(0, DK.spin, 0)
+    end
+    local cf = root.CFrame
+    if cf.UpVector.Y < DK_TILT_LIMIT then
+        local _, ry = cf:ToOrientation()
+        root.CFrame = CF(cf.Position) * CFrame.Angles(0, ry, 0)
+    end
+    local lv = root.AssemblyLinearVelocity
+    local md = h.MoveDirection
+    local spd = math.min(h.WalkSpeed, DK.cap)
+
+    local now = clock()
+    if now >= dkGroundNext then
+        dkGroundNext = now + DK_GROUND_INTERVAL
+        local reach = h.HipHeight + root.Size.Y / 2 + 3
+        dkGroundCache = WS:Raycast(root.Position, V3(0, -reach, 0), groundParams) ~= nil
+    end
+    local vy = dkGroundCache and clamp(lv.Y, 0, DK.rise) or clamp(lv.Y, -DK.fall, DK.rise)
+    root.AssemblyLinearVelocity = V3(md.X * spd, vy, md.Z * spd)
+end
+
+local function dkStartSpin()
+    if DK.spinning then return end
+    DK.spinning = true
+    DK_ACTIVE = true
+    local c = Char.model
+    groundParams.FilterDescendantsInstances = c and { c } or {}
+    dkGroundNext = 0
+    setNoclip("dropkick", true)
+    lightenParts()
+    local root, h = getRoot(), getHum()
+    if root then
+        root.AssemblyLinearVelocity = V3(0, root.AssemblyLinearVelocity.Y, 0)
+        root.AssemblyAngularVelocity = ZERO
+    end
+    LOOP.dk = true
+    loopRefresh()
+    if h then
+        DK.savedAuto = h.AutoRotate
+        h.AutoRotate = false
+        DK.savedSpeed = h.WalkSpeed
+        h.WalkSpeed = math.min(h.WalkSpeed, DK.cap)
+
+        DK.stateHum = h
+        DK.savedStates = {}
+        for _, s in ipairs(DK_STATES) do
+            local ok, v = pcall(h.GetStateEnabled, h, s)
+            if ok then DK.savedStates[s] = v end
+            pcall(h.SetStateEnabled, h, s, false)
+        end
+    end
+end
+
+local function dkStopSpin()
+    if not DK.spinning then return end
+    DK.spinning = false
+    LOOP.dk = false
+    loopRefresh()
+    DK_ACTIVE = false
+    restoreParts()
+
+    local sh = DK.stateHum
+    if sh then
+        for s, v in pairs(DK.savedStates or {}) do
+            pcall(sh.SetStateEnabled, sh, s, v)
+        end
+        DK.stateHum, DK.savedStates = nil, nil
+    end
+
+    local root, h = getRoot(), getHum()
+    if root then
+        root.AssemblyAngularVelocity = ZERO
+        local lv = root.AssemblyLinearVelocity
+        root.AssemblyLinearVelocity = V3(lv.X, clamp(lv.Y, -DK.fall, DK.rise), lv.Z)
+        local _, ry = root.CFrame:ToOrientation()
+        root.CFrame = CF(root.Position) * CFrame.Angles(0, ry, 0)
+    end
+    if h then
+        if DK.savedAuto == nil then h.AutoRotate = true else h.AutoRotate = DK.savedAuto end
+        DK.savedAuto = nil
+        if DK.savedSpeed then h.WalkSpeed = DK.savedSpeed end
+        pcall(function() h:ChangeState(HST.GettingUp) end)
+        task.defer(function()
+            if h and h.Parent then
+                pcall(function() h:ChangeState(HST.Running) end)
+            end
+        end)
+    end
+    DK.savedSpeed = nil
+    setNoclip("dropkick", nil)
+    applySpeed()
+end
+
+local function dkResolveId()
+    if DK.animId then return DK.animId end
+    local direct = "rbxassetid://" .. DK.catalog
+    local ok, objs = pcall(game.GetObjects, game, direct)
+    if ok and type(objs) == "table" then
+        for _, o in ipairs(objs) do
+            if not DK.animId then
+                local a = o:IsA("Animation") and o or o:FindFirstChildWhichIsA("Animation", true)
+                if a and a.AnimationId ~= "" then DK.animId = a.AnimationId end
+            end
+        end
+        for _, o in ipairs(objs) do pcall(o.Destroy, o) end
+    end
+    DK.animId = DK.animId or direct
+    return DK.animId
+end
+
+local function dkLoadTrack(animator)
+    if DK.track and DK.animator == animator then return DK.track end
+    if DK.track then pcall(DK.track.Destroy, DK.track) end
+    local anim = Instance.new("Animation")
+    anim.AnimationId = dkResolveId()
+    local ok, track = pcall(animator.LoadAnimation, animator, anim)
+    if not ok or not track then
+        anim:Destroy()
+        return nil
+    end
+    track.Priority = PR.Action4
+    track.Looped = false
+    Protected[track] = true
+    DK.anim, DK.track, DK.animator = anim, track, animator
+    return track
+end
+
+local function dkWaitLoaded(track, timeout)
+    local t0 = clock()
+    while track.Length == 0 and clock() - t0 < timeout do task.wait() end
+    return track.Length > 0
+end
+
+local function dkCancel(keepSpin)
+    DK.token = DK.token + 1
+    if DK.stopConn then DK.stopConn:Disconnect(); DK.stopConn = nil end
+    local t = DK.active
+    DK.active = nil
+    if t and t.IsPlaying then pcall(t.Stop, t, 0.1) end
+    if not keepSpin then dkStopSpin() end
+end
+
+local function dkReset()
+    dkCancel(false)
+    if DK.fb then pcall(DK.fb.Destroy, DK.fb); DK.fb = nil end
+    if DK.track then pcall(DK.track.Destroy, DK.track) end
+    if DK.anim then pcall(DK.anim.Destroy, DK.anim) end
+    DK.track, DK.anim, DK.animator = nil, nil, nil
+end
+
+local function dkPreload()
+    task.spawn(function()
+        local animator = Char.animator
+        if not animator then return end
+        local track = dkLoadTrack(animator)
+        if track and DK.anim then
+            pcall(ContentProvider.PreloadAsync, ContentProvider, { DK.anim })
+        end
+    end)
+end
+
+local function dkActivate(force)
+    if ORB.on or KFC.on then return end
+    if not (DK.on or force) then return end
+    local now = clock()
+    if now - DK.last < DK.cool then return end
+    local h, animator = getHum(), Char.animator
+    if not h or h.Health <= 0 or not animator then return end
+    DK.last = now
+
+    local oldFb
+    local track = dkLoadTrack(animator)
+    if not (track and dkWaitLoaded(track, 2)) then
+        track = nil
+        if h.RigType == HRT.R15 then
+            local ok, success, t = pcall(function()
+                return h:PlayEmoteAndGetAnimTrackById(DK.catalog)
+            end)
+            if ok and success and t then
+                track = t
+                Protected[t] = true
+                t.Priority = PR.Action4
+                t.Looped = false
+                dkWaitLoaded(t, 2)
+                oldFb = DK.fb
+                DK.fb = t
+            end
+        end
+        if not track then return end
+    end
+
+    for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
+        if t ~= track and isEmote(t) then pcall(t.Stop, t, 0.05) end
+    end
+
+    dkCancel(true)
+    if oldFb and oldFb ~= track then pcall(oldFb.Destroy, oldFb) end
+    local token = DK.token
+    DK.active = track
+    pcall(track.AdjustSpeed, track, 1)
+    if not track.IsPlaying then track:Play(0.05, 1, 1) end
+    dkStartSpin()
+
+    local len = track.Length > 0 and track.Length or 2
+    DK.stopConn = track.Stopped:Connect(function()
+        if token == DK.token then dkStopSpin() end
+    end)
+    task.delay(len + DK.pad, function()
+        if token == DK.token then dkStopSpin() end
+    end)
+end
+
+if MOB.dk then
+    MOB.dk.InputBegan:Connect(function(i)
+        if isPress(i) then task.spawn(dkActivate, true) end
+    end)
+end
+
+local function setDropkick(value)
+    DK.on = value
+    dkUI(value)
+    if value then
+        if not DK.inputConn then
+            DK.inputConn = UIS.InputBegan:Connect(function(input, gpe)
+                if not gpe and input.KeyCode == DK.key then dkActivate() end
+            end)
+        end
+        dkPreload()
+    else
+        if DK.inputConn then DK.inputConn:Disconnect(); DK.inputConn = nil end
+        dkReset()
+    end
+end
+
+local aliveCache = setmetatable({}, { __mode = "k" })
+
+local function alive(p)
+    if not p or not p.Parent then return nil end
+    local c = p.Character
+    if not c then return nil end
+    local entry = aliveCache[p]
+    if not entry or entry.char ~= c then
+        entry = {
+            char = c,
+            hum = c:FindFirstChildOfClass("Humanoid"),
+            root = c:FindFirstChild("HumanoidRootPart"),
+        }
+        aliveCache[p] = entry
+    end
+    local hm, r = entry.hum, entry.root
+    if hm and hm.Parent and r and r.Parent and hm.Health > 0 then return r end
+    return nil
+end
+
+local function orbShuffle(list)
+    for i = #list, 2, -1 do
+        local j = math.random(i)
+        list[i], list[j] = list[j], list[i]
+    end
+    return list
+end
+
+local function orbRebuildQueue()
+    local list = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and not ORB.visited[p] and not orbIsException(p) then
+            list[#list + 1] = p
+        end
+    end
+    ORB.queue = orbShuffle(list)
+end
+
+local function orbNextFromQueue()
+    for _ = 1, 2 do
+        local q = ORB.queue
+        while #q > 0 do
+            local p = table.remove(q)
+            if p and p.Parent and p ~= LP and not ORB.visited[p] and not orbIsException(p) and alive(p) then
+                if p == ORB.target and #q > 0 then
+                    table.insert(q, 1, p)
+                else
+                    ORB.visited[p] = true
+                    return p
+                end
+            end
+        end
+        ORB.visited = weakSet()
+        orbRebuildQueue()
+    end
+    return nil
+end
+
+orbStep = function(dt)
+    local root, h = getRoot(), getHum()
+    if not root or not h or h.Health <= 0 then return end
+    local now = clock()
+    local tr
+    ORB.frames = ORB.frames + 1
+
+    if ORB.mode == "all" then
+        if ORB.target and orbIsException(ORB.target) then ORB.target = nil end
+        tr = alive(ORB.target)
+        local due
+        if tr then
+            due = (now - ORB.lastSwitch >= ORB_DELAY) and ORB.frames >= ORB_MIN_FRAMES
+        else
+            due = now >= ORB.retryAt
+        end
+        if due then
+            ORB.lastSwitch = now
+            ORB.frames = 0
+            local nxt = orbNextFromQueue()
+            if nxt then
+                ORB.target = nxt
+                tr = alive(nxt)
+            elseif not tr then
+                ORB.retryAt = now + 0.5
+            end
+        end
+    else
+        if ORB.target and orbIsException(ORB.target) then ORB.target = nil end
+        tr = alive(ORB.target)
+        if not tr then
+            local candidate = ORB.selected and Players:FindFirstChild(ORB.selected) or nil
+            if candidate and orbIsException(candidate) then candidate = nil end
+            ORB.target = candidate
+            tr = alive(candidate)
+        end
+    end
+
+    if not tr then return end
+
+    local a = (ORB.angle + ORB_SPEED * dt) % pi2
+    ORB.angle = a
+    local tp = tr.Position
+    root.CFrame = CF(tp.X + cos(a) * ORB_RADIUS, tp.Y, tp.Z + sin(a) * ORB_RADIUS) * CFrame.Angles(0, a, 0)
+    root.AssemblyLinearVelocity = ZERO
+    local av = root.AssemblyAngularVelocity
+    if abs(av.Y - ORB_SPIN) > 1 or av.X * av.X + av.Z * av.Z > 1 then
+        root.AssemblyAngularVelocity = V3(0, ORB_SPIN, 0)
+    end
+end
+
+local function orbSetState(h, on)
+    if not h then return end
+    if on then
+        ORB.savedAuto = h.AutoRotate
+        h.PlatformStand = true
+        h.AutoRotate = false
+    else
+        h.PlatformStand = false
+        if ORB.savedAuto == nil then h.AutoRotate = true else h.AutoRotate = ORB.savedAuto end
+        ORB.savedAuto = nil
+    end
+end
+
+local function orbStop()
+    ORB.on = false
+    ORB.mode = nil
+    ORB.target = nil
+    ORB.queue = {}
+    ORB.visited = weakSet()
+    LOOP.orb = false
+    loopRefresh()
+    setNoclip("orbit", nil)
+    restoreParts()
+    orbSetState(getHum(), false)
+    local r = getRoot()
+    if r then r.AssemblyAngularVelocity = ZERO end
+    applySpeed()
+end
+
+local function orbStart(mode)
+    if ORB.on then orbStop() end
+    if DK.spinning then dkCancel(false) end
+    ORB.on = true
+    ORB.mode = mode
+    ORB.lastSwitch = 0
+    ORB.frames = ORB_MIN_FRAMES
+    ORB.retryAt = 0
+    ORB.target = nil
+    ORB.visited = weakSet()
+    ORB.queue = {}
+    if mode == "all" then
+        orbRebuildQueue()
+    else
+        ORB.target = ORB.selected and Players:FindFirstChild(ORB.selected) or nil
+    end
+    setNoclip("orbit", true)
+    lightenParts()
+    orbSetState(getHum(), true)
+    LOOP.orb = true
+    loopRefresh()
+end
+
+----------------------------------------------------------------
+-- HUG / BEHIND / SIT (+ Hug Front)
+----------------------------------------------------------------
+local function kfcResolveId(cat)
+    local cached = KFC.anims[cat]
+    if cached then return cached end
+    local direct = "rbxassetid://" .. cat
+    local found
+    local ok, objs = pcall(game.GetObjects, game, direct)
+    if ok and type(objs) == "table" then
+        for _, o in ipairs(objs) do
+            if not found then
+                local a = o:IsA("Animation") and o or o:FindFirstChildWhichIsA("Animation", true)
+                if a and a.AnimationId ~= "" then found = a.AnimationId end
+            end
+        end
+        for _, o in ipairs(objs) do pcall(o.Destroy, o) end
+    end
+    found = found or direct
+    KFC.anims[cat] = found
+    return found
+end
+
+-- Mantém a câmera sempre ligada ao seu boneco (evita travar).
+local function fixCamera(h)
+    local cam = WS.CurrentCamera
+    if not cam then return end
+    if cam.CameraType ~= Enum.CameraType.Custom then
+        cam.CameraType = Enum.CameraType.Custom
+    end
+    if h and h.Parent and cam.CameraSubject ~= h then
+        cam.CameraSubject = h
+    end
+end
+
+local function kfcSetState(h, on)
+    if not h then return end
+    if on then
+        if KFC.savedAuto == nil then KFC.savedAuto = h.AutoRotate end
+        h.PlatformStand = true
+        h.AutoRotate = false
+    else
+        h.PlatformStand = false
+        if KFC.savedAuto == nil then h.AutoRotate = true else h.AutoRotate = KFC.savedAuto end
+        KFC.savedAuto = nil
+    end
+    fixCamera(h)
+end
+
+local function kfcStopTrack()
+    local t = KFC.track
+    KFC.track = nil
+    KFC.trackId = nil
+    if t then pcall(t.Stop, t, 0.1) end
+end
+
+local function kfcPlayInner(cat, my)
+    local animator, h = Char.animator, getHum()
+    if not animator or not h or h.Health <= 0 then return end
+
+    local entry = KFC.tracks[cat]
+    local track = entry and entry.track
+
+    if not track then
+        local id = kfcResolveId(cat)
+        if my ~= KFC.token or not KFC.on or animator ~= Char.animator then return end
+
+        local anim = Instance.new("Animation")
+        anim.AnimationId = id
+        local ok, t = pcall(animator.LoadAnimation, animator, anim)
+        if ok and t then
+            local t0 = clock()
+            while t.Length == 0 and clock() - t0 < 2 do task.wait() end
+            if t.Length > 0 then
+                track = t
+            else
+                pcall(t.Destroy, t)
+            end
+        end
+
+        if my ~= KFC.token or not KFC.on or animator ~= Char.animator then
+            pcall(anim.Destroy, anim)
+            if track then pcall(track.Destroy, track) end
+            return
+        end
+
+        if track then
+            KFC.tracks[cat] = { track = track, anim = anim }
+        else
+            pcall(anim.Destroy, anim)
+            if h.RigType == HRT.R15 then
+                local ok2, success, t2 = pcall(function()
+                    return h:PlayEmoteAndGetAnimTrackById(cat)
+                end)
+                if ok2 and success and t2 then
+                    if my ~= KFC.token then pcall(t2.Stop, t2, 0) return end
+                    track = t2
+                    KFC.tracks[cat] = { track = t2 }
+                end
+            end
+        end
+        if not track then return end
+    end
+
+    track.Priority = PR.Action4
+    track.Looped = true
+
+    if KFC.track and KFC.track ~= track then
+        pcall(KFC.track.Stop, KFC.track, 0.1)
+    end
+    for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
+        if t ~= track and isEmote(t) then pcall(t.Stop, t, 0.05) end
+    end
+
+    KFC.track = track
+    KFC.trackId = cat
+    KFC.lastTime = 0
+    -- O "Atrás Fofo" fica travado no final; a velocidade de emotes não mexe nele.
+    if cat == KFC_EMOTE["Cute Behind"] then Protected[track] = true end
+    if not track.IsPlaying then pcall(track.Play, track, 0.1, 1, 1) end
+end
+
+local function kfcPlay(cat)
+    if KFC.loading or not cat then return end
+    local my = KFC.token
+    KFC.loading = my
+    local ok, err = pcall(kfcPlayInner, cat, my)
+    if KFC.loading == my then KFC.loading = nil end
+    if not ok then warn("[Dragon Hub X Lite] Emote:", err) end
+    -- Falhou em carregar: espera 2s antes de tentar de novo.
+    local h = getHum()
+    if my == KFC.token and KFC.trackId ~= cat and Char.animator and h and h.Health > 0 then
+        KFC.failCat, KFC.retryAt = cat, clock() + 2
+    end
+end
+
+local function kfcReset()
+    KFC.token = KFC.token + 1
+    for _, e in pairs(KFC.tracks) do
+        if e.track then pcall(e.track.Destroy, e.track) end
+        if e.anim then pcall(e.anim.Destroy, e.anim) end
+    end
+    KFC.tracks = {}
+    KFC.track = nil
+    KFC.trackId = nil
+    KFC.savedAuto = nil
+    KFC.loading = nil
+end
+
+local kfcPostConn = nil
+
+-- Detecta se outro jogador está tocando uma das animações do Seguir/Abraço.
+local function peerPlaying(plr)
+    local char = plr.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local animator = hum and hum:FindFirstChildOfClass("Animator")
+    if not animator then return false end
+    local ids = {}
+    for _, cat in pairs(KFC_EMOTE) do ids[tostring(cat)] = true end
+    for _, v in pairs(KFC.anims) do
+        local n = tostring(v):match("%d+")
+        if n then ids[n] = true end
+    end
+    for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
+        local n = t.Animation and tostring(t.Animation.AnimationId):match("%d+")
+        if n and ids[n] then return true end
+    end
+    return false
+end
+
+-- Trava o "Atrás Fofo" na última parte, sem deixar o emote recomeçar.
+local function kfcFreeze()
+    local t = KFC.track
+    if not t or KFC.trackId ~= KFC_EMOTE["Cute Behind"] then return end
+    if not t.IsPlaying or t.Speed == 0 or t.Length <= 0 then return end
+    local last = t.Length - KFC_FREEZE_PAD
+    local now = t.TimePosition
+    -- "voltou no tempo" = o emote virou o ciclo entre dois frames
+    if now >= last or now + 0.2 < (KFC.lastTime or 0) then
+        t:AdjustSpeed(0)
+        t.TimePosition = last
+    end
+    KFC.lastTime = now
+end
+
+-- Solta o boneco enquanto espera (não fica flutuando nem atravessando o mapa).
+function KFC.release()
+    if not KFC.engaged then return end
+    KFC.engaged = false
+    KFC.token = KFC.token + 1
+    setNoclip("kfc", nil)
+    kfcStopTrack()
+    kfcSetState(getHum(), false)
+    local r = getRoot()
+    if r then
+        r.AssemblyLinearVelocity = ZERO
+        r.AssemblyAngularVelocity = ZERO
+    end
+    KFC.cf = nil
+    KFC.holding = false
+    KFC.peerActive = false
+    KFC.peerNext = 0
+end
+
+function KFC.engage(h)
+    KFC.engaged = true
+    KFC.token = KFC.token + 1
+    KFC.nextCheck = 0
+    KFC.failCat = nil
+    if h.SeatPart then h.Sit = false end
+    setNoclip("kfc", true)
+    kfcSetState(h, true)
+end
+
+-- Verifica tudo antes de ir até a pessoa; se faltar algo, espera.
+local function kfcMove()
+    if not KFC.on or ORB.on or DK.spinning then return end
+
+    if ORB.selected then KFC.name = ORB.selected end
+    local plr = KFC.name and Players:FindFirstChild(KFC.name)
+    if not plr then
+        KFC.left()
+        return
+    end
+
+    -- Eu preciso estar vivo e com o personagem atual carregado.
+    local root, h = getRoot(), getHum()
+    if not root or not h or h.Health <= 0 or h.Parent ~= LP.Character then
+        KFC.release()
+        return
+    end
+
+    -- A pessoa precisa estar viva. Procura na hora, para pegar o personagem novo.
+    local now = clock()
+    local tChar = plr.Character
+    local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
+    local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
+    if tHum and tHum.Health <= 0 then
+        KFC.missing = nil
+        KFC.release()
+        return
+    end
+    if not tHum or not tRoot then
+        KFC.release()
+        KFC.missing = KFC.missing or now
+        -- Muito longe (mapa com streaming): aproxima para o jogo carregar a pessoa.
+        if tChar and now - KFC.missing > 1.5 then
+            KFC.missing = now
+            local ok, pivot = pcall(tChar.GetPivot, tChar)
+            if ok and pivot.Position.Magnitude > 1 then
+                root.CFrame = pivot + V3(0, 3, 0)
+            end
+        end
+        return
+    end
+    KFC.missing = nil
+
+    -- Não segue a pessoa para dentro do vazio.
+    local voidY = WS.FallenPartsDestroyHeight
+    if voidY and tRoot.Position.Y < voidY + 10 then
+        KFC.release()
+        return
+    end
+
+    if not KFC.engaged then KFC.engage(h) end
+    if not h.PlatformStand then h.PlatformStand = true end
+
+    if now >= KFC.nextCheck then
+        KFC.nextCheck = now + 0.25
+        fixCamera(h)
+        local want = KFC_EMOTE[kfcMode()]
+        if KFC.trackId ~= want then
+            if not KFC.loading and (KFC.failCat ~= want or now >= KFC.retryAt) then
+                task.spawn(kfcPlay, want)
+            end
+        elseif KFC.track and not KFC.track.IsPlaying then
+            KFC.lastTime = 0
+            pcall(KFC.track.Play, KFC.track, 0.1, 1, 1)
+        end
+    end
+
+    -- Dois jogadores permitidos com a função ativa: só um segue o outro.
+    -- UserId MENOR fica parado (mantém a animação); UserId maior vai até ele.
+    if ALLOWED_IDS[LP.UserId] and ALLOWED_IDS[plr.UserId] then
+        if now >= KFC.peerNext then
+            KFC.peerNext = now + 0.25
+            KFC.peerActive = peerPlaying(plr) and (tRoot.Position - root.Position).Magnitude < KFC_TP_DIST
+        end
+    else
+        KFC.peerActive = false
+    end
+
+    if KFC.peerActive and LP.UserId < plr.UserId then
+        if not KFC.holding then
+            KFC.holding = true
+            KFC.cf = root.CFrame
+        end
+    else
+        KFC.holding = false
+
+        local lv = tRoot.CFrame.LookVector
+        local fx, fz = lv.X, lv.Z
+        local m = fx * fx + fz * fz
+        if m < 0.001 then
+            fx, fz = KFC.fx, KFC.fz
+        else
+            m = math.sqrt(m)
+            fx, fz = fx / m, fz / m
+            KFC.fx, KFC.fz = fx, fz
+        end
+        local fwd = V3(fx, 0, fz)
+
+        -- Adianta um pouco pelo ping (lido só 2x por segundo).
+        if now >= (KFC.pingAt or 0) then
+            KFC.pingAt = now + 0.5
+            local ok, ping = pcall(LP.GetNetworkPing, LP)
+            KFC.lead = ok and clamp(ping, 0, 0.15) * KFC_LEAD or 0
+        end
+        local vel = tRoot.AssemblyLinearVelocity
+        local tpos = tRoot.Position + V3(vel.X, 0, vel.Z) * KFC.lead
+
+        local mode = kfcMode()
+        local d = KFC.hug and HUG_DIST or KFC.dist
+        local pos, face
+        if mode == "Sit" then
+            pos = tpos + V3(0, 1.5 + d, 0)
+            face = fwd
+        elseif KFC.hug or mode == "Front" or mode == "Cute Front" then
+            pos = tpos + fwd * d
+            face = -fwd
+        else
+            pos = tpos - fwd * d
+            face = fwd
+        end
+        KFC.cf = CF(pos, pos + face)
+    end
+
+    root.CFrame = KFC.cf
+    root.AssemblyLinearVelocity = ZERO
+    root.AssemblyAngularVelocity = ZERO
+end
+
+-- Roda DEPOIS da física (Heartbeat), com a posição mais nova do alvo.
+local function kfcPost()
+    kfcMove()
+    if KFC.engaged then kfcFreeze() end
+end
+
+local function kfcStop()
+    if not KFC.on then return end
+    KFC.release()
+    KFC.on = false
+    KFC.hug = false
+    KFC.kind = nil
+    KFC.name = nil
+    KFC.missing = nil
+    KFC.token = KFC.token + 1
+    if kfcPostConn then kfcPostConn:Disconnect(); kfcPostConn = nil end
+    applySpeed()
+end
+
+local function kfcStart(kind)
+    if KFC.on then kfcStop() end
+    if not ORB.selected then
+        notify("Escolha um jogador.")
+        return false
+    end
+    if not Players:FindFirstChild(ORB.selected) then
+        notify("Não está mais no servidor.")
+        return false
+    end
+    if DK.spinning then dkCancel(false) end
+    KFC.on = true
+    KFC.kind = kind
+    KFC.hug = kind ~= "follow"
+    KFC.name = ORB.selected
+    KFC.missing = nil
+    if kfcPostConn then kfcPostConn:Disconnect() end
+    kfcPostConn = Heartbeat:Connect(kfcPost)
+    kfcMove() -- vai na hora, sem esperar o próximo frame
+    return true
+end
+
+local function playerNames()
+    local t = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then t[#t + 1] = p.Name end
+    end
+    table.sort(t)
+    if #t == 0 then t[1] = "(nenhum)" end
+    return t
+end
+
+local function exceptionNames()
+    local seen, t = {}, {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then
+            seen[p.Name] = true
+            t[#t + 1] = p.Name
+        end
+    end
+    for name in pairs(ORB.exceptions) do
+        if not seen[name] then t[#t + 1] = name end
+    end
+    table.sort(t)
+    if #t == 0 then t[1] = "(nenhum)" end
+    return t
+end
+
+local function readSelection(value)
+    local set = {}
+    local function add(v)
+        if type(v) == "string" then
+            if v ~= "(nenhum)" and v ~= "Null" then set[v] = true end
+        elseif type(v) == "table" then
+            local s = v.Title or v.Name or v.Value
+            if type(s) == "string" then add(s) end
+        end
+    end
+    if type(value) == "table" then
+        for k, v in pairs(value) do
+            if type(k) == "string" and v == true then
+                add(k)
+            else
+                add(v)
+            end
+        end
+    else
+        add(value)
+    end
+    return set
+end
+
+local AV_CHECK = 3
+local AV_SIZE = V3(64, 4, 64)
+local AV_SPEED = 40
+local AV_PAD = 20
+local VF_SNAP = 1
+local VF_STEP = 0.05
+
+local VF = { on = false }
+
+local avParams = RaycastParams.new()
+avParams.FilterType = RFT.Exclude
+avParams.IgnoreWater = true
+
+local function avFilter()
+    avParams.FilterDescendantsInstances = clrFilter()
+end
+
+local function avRemove()
+    if AV.part then
+        pcall(AV.part.Destroy, AV.part)
+        AV.part = nil
+    end
+    avFilter()
+    avUI(false)
+end
+
+local function groundBelow(x, y, z, len)
+    local r = WS:Raycast(V3(x, y + 0.5, z), V3(0, -(len + 0.5), 0), avParams)
+    return r ~= nil and not isPlayerPart(r.Instance)
+end
+
+local function vfGroundY(x, y, z)
+    local best
+    for i = 1, #GROUND_OFFSETS do
+        local off = GROUND_OFFSETS[i]
+        local r = WS:Raycast(V3(x + off.X, y + 0.5, z + off.Z), V3(0, -(VF_SNAP + 0.5), 0), avParams)
+        if r and r.Instance and not isPlayerPart(r.Instance) then
+            local ry = r.Position.Y
+            if not best or ry > best then best = ry end
+        end
+    end
+    return best
+end
+
+local function avCreate(pos, feetY)
+    local p = Instance.new("Part")
+    p.Name = "DragonHubAntiVoid"
+    p.Anchored = true
+    p.CanCollide = true
+    p.CanTouch = false
+    p.CanQuery = false
+    p.CastShadow = false
+    p.Transparency = 1
+    p.Size = AV_SIZE
+    AV.y = feetY
+    p.CFrame = CF(pos.X, AV.y - AV_SIZE.Y / 2, pos.Z)
+    p.Parent = WS
+    AV.part = p
+    avFilter()
+    avUI(true)
+end
+
+local function avStep(dt)
+    if ORB.on then return end
+
+    if KFC.on then
+        if AV.part then avRemove() end
+        return
+    end
+
+    if clock() < AV.hold then return end
+
+    local root, h = getRoot(), getHum()
+    if not root or not h then return end
+
+    if h.Health <= 0 then
+        avRemove()
+        return
+    end
+
+    local pos = root.Position
+    local lv = root.AssemblyLinearVelocity
+    local feetY = pos.Y - root.Size.Y / 2 - (h.RigType == HRT.R6 and 2 or h.HipHeight)
+
+    local dir = 0
+    if not UIS:GetFocusedTextBox() then
+        if UIS:IsKeyDown(Enum.KeyCode.Q) then dir = dir + 1 end
+        if UIS:IsKeyDown(Enum.KeyCode.E) then dir = dir - 1 end
+    end
+    if AV.part then
+        if MOB.upHeld then dir = dir + 1 end
+        if MOB.downHeld then dir = dir - 1 end
+    end
+    dir = clamp(dir, -1, 1)
+
+    local voidY = WS.FallenPartsDestroyHeight
+    if not AV.part and voidY and pos.Y < voidY + AV_PAD then
+        root.AssemblyLinearVelocity = ZERO
+        root.AssemblyAngularVelocity = ZERO
+        root.CFrame = CF(pos.X, voidY + AV_PAD, pos.Z)
+        return
+    end
+
+    if not AV.part then
+        if VF.on then
+            avCreate(pos, feetY)
+            return
+        end
+        if lv.Y > 0.5 then return end
+        if groundBelow(pos.X, feetY, pos.Z, AV_CHECK) then return end
+        avCreate(pos, feetY)
+        return
+    end
+
+    if dir ~= 0 then
+        local step = dir * AV_SPEED * dt
+        AV.y = AV.y + step
+        root.AssemblyLinearVelocity = V3(lv.X, 0, lv.Z)
+        root.CFrame = root.CFrame + V3(0, step, 0)
+    else
+        if feetY < AV.y - 1 then
+            root.AssemblyLinearVelocity = V3(lv.X, 0, lv.Z)
+            root.CFrame = root.CFrame + V3(0, AV.y - feetY, 0)
+        end
+        if VF.on then
+            local now = clock()
+            if now >= AV.nextCheck then
+                AV.nextCheck = now + VF_STEP
+                local gy = vfGroundY(pos.X, feetY, pos.Z)
+                if gy and abs(gy - AV.y) > 0.05 then AV.y = gy end
+            end
+        elseif groundBelow(pos.X, feetY, pos.Z, AV_CHECK) then
+            avRemove()
+            return
+        end
+    end
+
+    AV.part.CFrame = CF(pos.X, AV.y - AV_SIZE.Y / 2, pos.Z)
+end
+
+local function avSync()
+    if AV.on or VF.on then
+        if not AV.conn then AV.conn = Heartbeat:Connect(avStep) end
+    else
+        if AV.conn then AV.conn:Disconnect(); AV.conn = nil end
+        avRemove()
+    end
+end
+
+local function setAntiVoid(value)
+    AV.on = value
+    avSync()
+end
+
+local function setVoidFly(value)
+    VF.on = value
+    if AV.part then avRemove() end
+    avSync()
+end
+
+PlayerTab:Toggle({
+    Title = "Dropkick",
+    Desc = "Emote de fling",
+    Value = false,
+    Callback = setDropkick,
+})
+
+PlayerTab:Slider({
+    Title = "Velocidade",
+    Desc = "Ajusta sua velocidade",
+    Step = 1,
+    Value = { Min = 1, Max = SPEED_MAX, Default = 16 },
+    Callback = function(value)
+        speedValue = clamp(floor(value), 1, SPEED_MAX)
+        speedSet = true
+        applySpeed()
+    end,
+})
+
+PlayerTab:Toggle({
+    Title = "No Clip",
+    Desc = "Atravesse jogadores e paredes",
+    Value = false,
+    Callback = function(value) setNoclip("user", value or nil) end,
+})
+
+PlayerTab:Toggle({
+    Title = "Anti Void",
+    Desc = "Impede você de cair no vazio",
+    Value = false,
+    Callback = setAntiVoid,
+})
+
+PlayerTab:Toggle({
+    Title = "Voar",
+    Desc = "Plataforma de sustentação para subir e descer",
+    Value = false,
+    Callback = setVoidFly,
+})
+
+PlayerTab:Toggle({
+    Title = "Todos",
+    Desc = "Dropkick em todos os jogadores",
+    Value = false,
+    Callback = function(value)
+        if value then
+            orbStart("all")
+        elseif ORB.mode == "all" then
+            orbStop()
+        end
+    end,
+})
+
+local initialNames = playerNames()
+ORB.selected = initialNames[1] ~= "(nenhum)" and initialNames[1] or nil
+
+local playerDD = PlayerTab:Dropdown({
+    Title = "Jogador",
+    Desc = "Escolha o alvo",
+    Values = initialNames,
+    Value = initialNames[1],
+    Callback = function(value)
+        if value == "(nenhum)" then
+            ORB.selected = nil
+            ORB.target = nil
+            return
+        end
+        ORB.selected = value
+        if ORB.on and ORB.mode == "single" then
+            ORB.target = Players:FindFirstChild(value)
+        end
+    end,
+})
+
+PlayerTab:Toggle({
+    Title = "Selecionado",
+    Desc = "Dropkick no jogador escolhido",
+    Value = false,
+    Callback = function(value)
+        if value then
+            orbStart("single")
+        elseif ORB.mode == "single" then
+            orbStop()
+        end
+    end,
+})
+
+local function onExceptionPicked(value)
+    ORB.exceptions = readSelection(value)
+end
+
+local exceptionDD
+do
+    local ok, dd = pcall(function()
+        return PlayerTab:Dropdown({
+            Title = "Protegidos",
+            Desc = "Jogadores que o Dropkick ignora",
+            Values = exceptionNames(),
+            Value = {},
+            Multi = true,
+            AllowNone = true,
+            Callback = onExceptionPicked,
+        })
+    end)
+    if not ok or not dd then
+        ok, dd = pcall(function()
+            return PlayerTab:Dropdown({
+                Title = "Protegidos",
+                Desc = "Jogadores que o Dropkick ignora",
+                Values = exceptionNames(),
+                Multi = true,
+                Callback = onExceptionPicked,
+            })
+        end)
+    end
+    exceptionDD = ok and dd or nil
+end
+
+PlayerTab:Toggle({
+    Title = "Ativar",
+    Desc = "Liga a proteção dos jogadores marcados",
+    Value = false,
+    Callback = function(value)
+        ORB.exceptionOn = value
+    end,
+})
+
+local ddSig = table.concat(initialNames, "|")
+local ddExcSig = table.concat(exceptionNames(), "|")
+local refreshing, pendingRefresh = false, false
+
+local function applyDropdownRefreshAsync()
+    if ORB.selected and not Players:FindFirstChild(ORB.selected) then
+        ORB.selected = nil
+    end
+
+    local names = playerNames()
+    local sig = table.concat(names, "|")
+    local needPlayerRefresh = sig ~= ddSig
+    if needPlayerRefresh then ddSig = sig end
+
+    local ex, needExRefresh
+    if exceptionDD then
+        ex = exceptionNames()
+        local sig2 = table.concat(ex, "|")
+        needExRefresh = sig2 ~= ddExcSig
+        if needExRefresh then ddExcSig = sig2 end
+    end
+
+    if needPlayerRefresh then
+        task.wait()
+        pcall(playerDD.Refresh, playerDD, names, true)
+    end
+
+    if needExRefresh then
+        task.wait()
+        pcall(exceptionDD.Refresh, exceptionDD, ex, true)
+    end
+end
+
+local function refreshDropdowns()
+    if refreshing then
+        pendingRefresh = true
+        return
+    end
+    refreshing = true
+    task.spawn(function()
+        pcall(applyDropdownRefreshAsync)
+        while pendingRefresh do
+            pendingRefresh = false
+            task.wait()
+            pcall(applyDropdownRefreshAsync)
+        end
+        refreshing = false
+    end)
+end
+
+PlayerTab:Button({
+    Title = "Atualizar",
+    Desc = "Atualiza as listas de jogadores",
+    Callback = function()
+        refreshDropdowns()
+        notify("Lista de jogadores atualizada.")
+    end,
+})
+
+-- Seguir, Abraço e Hug Haruzinha são exclusivos entre si.
+do
+local toggles = {}
+local switching = false
+
+local function setOff(except)
+    switching = true
+    for kind, tg in pairs(toggles) do
+        if kind ~= except then pcall(tg.Set, tg, false) end
+    end
+    switching = false
+end
+
+local function onToggle(kind, value)
+    if switching then return end
+    if value then
+        setOff(kind)
+        if not kfcStart(kind) then task.defer(setOff) end
+    elseif KFC.on and KFC.kind == kind then
+        kfcStop()
+    end
+end
+
+-- A pessoa saiu do servidor: avisa e desliga.
+function KFC.left()
+    notify("Não está mais no servidor.")
+    kfcStop()
+    setOff()
+end
+
+GM:add(Players.PlayerRemoving:Connect(function(p)
+    if KFC.on and p.Name == KFC.name then KFC.left() end
+end))
+
+toggles.follow = PlayerTab:Toggle({
+    Title = "Seguir",
+    Desc = "Gruda no jogador escolhido com a pose",
+    Value = false,
+    Callback = function(value) onToggle("follow", value) end,
+})
+
+PlayerTab:Dropdown({
+    Title = "Pose",
+    Desc = "Animação usada ao seguir",
+    Values = { "Atrás", "Sentar", "Frente", "Atrás Fofo", "Frente Fofo" },
+    Value = "Atrás",
+    Callback = function(value)
+        if type(value) == "table" then
+            value = value.Title or value.Name or value.Value
+        end
+        local mode = KFC_MODE_OF[value]
+        if mode then
+            KFC.mode = mode
+            KFC.nextCheck = 0
+        end
+    end,
+})
+
+PlayerTab:Slider({
+    Title = "Distância",
+    Desc = "Distância até o jogador escolhido",
+    Step = 0.1,
+    Value = { Min = KFC_ANIM_MIN, Max = KFC_ANIM_MAX, Default = KFC_ANIM_DEFAULT },
+    Callback = function(value)
+        local n = tonumber(value)
+        if not n then return end
+        KFC.dist = clamp(n, KFC_ANIM_MIN, KFC_ANIM_MAX)
+    end,
+})
+
+toggles.hug = PlayerTab:Toggle({
+    Title = "Abraço",
+    Desc = "Abraça o jogador escolhido de frente",
+    Value = false,
+    Callback = function(value) onToggle("hug", value) end,
+})
+
+toggles.haru = PlayerTab:Toggle({
+    Title = "Hug Haruzinha",
+    Desc = "Abraço com o emote da Haruzinha",
+    Value = false,
+    Callback = function(value) onToggle("haru", value) end,
+})
+end
+
+local clickConn
+do
+local CLICK_RANGE = 2000
+local clickParams = RaycastParams.new()
+clickParams.FilterType = RFT.Exclude
+clickParams.IgnoreWater = true
+local clickList = {}
+
+local function clickTp()
+    if ORB.on or KFC.on then return end
+    local cam = WS.CurrentCamera
+    local root, h = getRoot(), getHum()
+    if not cam or not root or not h or h.Health <= 0 then return end
+
+    local m = UIS:GetMouseLocation()
+    local ray = cam:ViewportPointToRay(m.X, m.Y)
+
+    clickList[1] = Char.model
+    clickList[2] = AV.part
+    clickParams.FilterDescendantsInstances = clickList
+
+    local res = WS:Raycast(ray.Origin, ray.Direction * CLICK_RANGE, clickParams)
+    if not res or not res.Instance or not res.Instance:IsA("BasePart") then return end
+
+    root.AssemblyLinearVelocity = ZERO
+    root.AssemblyAngularVelocity = ZERO
+    root.CFrame = CF(res.Position + V3(0, h.HipHeight + root.Size.Y / 2, 0))
+end
+
+PlusTab:Toggle({
+    Title = "Teleporte",
+    Desc = "Teleporta para onde você clicar",
+    Value = false,
+    Callback = function(value)
+        if value then
+            if clickConn then return end
+            clickConn = UIS.InputBegan:Connect(function(input, gpe)
+                if gpe or input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+                clickTp()
+            end)
+        elseif clickConn then
+            clickConn:Disconnect()
+            clickConn = nil
+        end
+    end,
+})
+
+end
+
+local EM, emAttach, emApplyPlaying, setEmoteSpeed
+do
+EM = { speed = 1, active = false, applying = false, conn = nil, state = weakSet(), hooks = weakSet() }
+
+local function emApply(track)
+    if not EM.active or EM.applying then return end
+    if abs(track.Speed - EM.speed) <= EM.speed * 1e-4 then return end
+    EM.applying = true
+    pcall(track.AdjustSpeed, track, EM.speed)
+    EM.applying = false
+end
+
+local function emHook(track)
+    if EM.hooks[track] then return end
+    EM.hooks[track] = true
+    local c1, c2, c3
+    local function drop()
+        if c1 then c1:Disconnect() end
+        if c2 then c2:Disconnect() end
+        if c3 then c3:Disconnect() end
+        EM.hooks[track] = nil
+    end
+    c1 = track:GetPropertyChangedSignal("Speed"):Connect(function() emApply(track) end)
+    c2 = track.Stopped:Connect(drop)
+    c3 = track.Destroying:Connect(drop)
+end
+
+local function emHandle(track)
+    local st = EM.state[track]
+    if st == nil then
+        st = isEmote(track)
+        EM.state[track] = st
+    end
+    if st then
+        emHook(track)
+        emApply(track)
+    end
+end
+
+emApplyPlaying = function()
+    local animator = Char.animator
+    if not animator or not animator.Parent then return end
+    for _, t in ipairs(animator:GetPlayingAnimationTracks()) do emHandle(t) end
+end
+
+local function emDetach()
+    if EM.conn then EM.conn:Disconnect(); EM.conn = nil end
+end
+
+emAttach = function()
+    emDetach()
+    local animator = Char.animator
+    if not animator then return end
+    EM.conn = animator.AnimationPlayed:Connect(function(track)
+        if EM.state[track] ~= nil then
+            emHandle(track)
+        else
+            task.defer(emHandle, track)
+        end
+    end)
+end
+
+setEmoteSpeed = function(n)
+    EM.speed = n
+    EM.active = true
+    if n ~= 1 then
+        emAttach()
+        emApplyPlaying()
+    else
+        emApplyPlaying()
+        EM.active = false
+        emDetach()
+    end
+end
+
+PlusTab:Input({
+    Title = "Velocidade",
+    Desc = "Velocidade dos emotes",
+    Value = "1",
+    Placeholder = "1",
+    Callback = function(text)
+        local n = tonumber(text)
+        if not n then return end
+        setEmoteSpeed(clamp(floor(n + 0.5), 1, 100))
+    end,
+})
+
+end
+
+local TOOL, restoreTools
+do
+local TOOL_FILE = "DragonHub_Tools_" .. tostring(game.PlaceId) .. ".json"
+local TOOL_MAX_CLONES = 64
+TOOL = {
+    saved = {},
+    clones = {},
+    cloneCount = 0,
+    missed = {},
+    busy = false,
+    saveQueued = false,
+    budget = 0.002, -- tempo máximo de busca por frame
+    token = 0,
+    maid = newMaid(),
+}
+
+local function isTool(inst)
+    return inst:IsA("Tool") or inst:IsA("HopperBin")
+end
+
+local function loadSavedNames()
+    if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then return end
+    pcall(function()
+        if not isfile(TOOL_FILE) then return end
+        local data = HttpService:JSONDecode(readfile(TOOL_FILE))
+        if type(data) ~= "table" then return end
+        for _, name in ipairs(data) do
+            if type(name) == "string" and name ~= "" then TOOL.saved[name] = true end
+        end
+    end)
+end
+
+local function flushSaved()
+    TOOL.saveQueued = false
+    if typeof(writefile) ~= "function" then return end
+    pcall(function()
+        local list = {}
+        for name in pairs(TOOL.saved) do list[#list + 1] = name end
+        table.sort(list)
+        writefile(TOOL_FILE, HttpService:JSONEncode(list))
+    end)
+end
+
+local function queueSave()
+    if TOOL.saveQueued then return end
+    TOOL.saveQueued = true
+    task.delay(0.5, flushSaved)
+end
+
+local function rememberName(name)
+    if not TOOL.saved[name] then
+        TOOL.saved[name] = true
+        queueSave()
+    end
+end
+
+local function ownedNames()
+    local have = {}
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    if bp then
+        for _, t in ipairs(bp:GetChildren()) do
+            if isTool(t) then have[t.Name] = true end
+        end
+    end
+    if Char.model then
+        for _, t in ipairs(Char.model:GetChildren()) do
+            if isTool(t) then have[t.Name] = true end
+        end
+    end
+    return have
+end
+
+local function keepClone(t)
+    if not t.Parent or not isTool(t) then return end
+    local name = t.Name
+    rememberName(name)
+    if TOOL.clones[name] then return end
+    if TOOL.cloneCount >= TOOL_MAX_CLONES then return end
+    local ok, c = pcall(t.Clone, t)
+    if ok and c then
+        TOOL.clones[name] = c
+        TOOL.cloneCount = TOOL.cloneCount + 1
+    end
+end
+
+local function watchInventory(bp, char)
+    TOOL.maid:clean()
+    local list = {}
+    if bp then list[#list + 1] = bp end
+    if char then list[#list + 1] = char end
+    for _, inst in ipairs(list) do
+        TOOL.maid:add(inst.ChildAdded:Connect(function(c)
+            if isTool(c) then task.defer(keepClone, c) end
+        end))
+    end
+    local n, t0 = 0, clock()
+    for _, inst in ipairs(list) do
+        for _, t in ipairs(inst:GetChildren()) do
+            keepClone(t)
+            n = n + 1
+            if n % 16 == 0 and clock() - t0 > 0.004 then
+                task.wait()
+                t0 = clock()
+            end
+        end
+    end
+end
+
+local function fillFromClones(bp)
+    local have = ownedNames()
+    for name, tool in pairs(TOOL.clones) do
+        if not have[name] then
+            local ok, c = pcall(tool.Clone, tool)
+            if ok and c then
+                if pcall(function() c.Parent = bp end) then have[name] = true end
+            end
+        end
+    end
+end
+
+local function scanWorld(bp, wanted, maxSeconds)
+    local have = ownedNames()
+    local own = Char.model
+    local stack = { WS, ReplicatedStorage }
+    local added, n, t0 = 0, 0, clock()
+    local workStart = clock()
+
+    while #stack > 0 do
+        if not bp.Parent then return added end
+        if maxSeconds and (clock() - workStart) > maxSeconds then return added end
+        local node = table.remove(stack)
+        local okc, kids = pcall(node.GetChildren, node)
+        if okc then
+            for _, c in ipairs(kids) do
+                if isTool(c) then
+                    local name = c.Name
+                    if not have[name] and (not wanted or wanted[name]) then
+                        local ok, cl = pcall(c.Clone, c)
+                        if ok and cl then
+                            if pcall(function() cl.Parent = bp end) then
+                                have[name] = true
+                                rememberName(name)
+                                added = added + 1
+                                if wanted then wanted[name] = nil end
+                                task.wait()
+                                t0 = clock()
+                                if not bp.Parent then return added end
+                            end
+                        end
+                    end
+                elseif c ~= own and (c:IsA("Model") or c:IsA("Folder") or c:IsA("Configuration")) then
+                    stack[#stack + 1] = c
+                end
+                n = n + 1
+                if n % 64 == 0 and clock() - t0 > TOOL.budget then
+                    task.wait()
+                    t0 = clock()
+                end
+            end
+        end
+        if wanted and next(wanted) == nil then break end
+    end
+    return added
+end
+
+local function pendingWanted()
+    local have = ownedNames()
+    local pending, any = {}, false
+    for name in pairs(TOOL.saved) do
+        if not have[name] and not TOOL.missed[name] then
+            pending[name] = true
+            any = true
+        end
+    end
+    return pending, any
+end
+
+restoreTools = function()
+    TOOL.token = TOOL.token + 1
+    local token = TOOL.token
+
+    local bp = LP:WaitForChild("Backpack", 10)
+    if not bp then return end
+    task.wait(0.5)
+    if token ~= TOOL.token then return end
+
+    bp = LP:FindFirstChildOfClass("Backpack")
+    if not bp then return end
+
+    watchInventory(bp, Char.model)
+    if token ~= TOOL.token then return end
+    fillFromClones(bp)
+
+    local pending, any = pendingWanted()
+    if any and not TOOL.scanned then
+        TOOL.scanned = true
+        pcall(scanWorld, bp, pending, 3)
+        if token ~= TOOL.token then return end
+        for name in pairs(pending) do TOOL.missed[name] = true end
+    end
+end
+
+local function collectAllTools()
+    if TOOL.busy then return 0 end
+    TOOL.busy = true
+    TOOL.missed = {}
+    local bp = LP:FindFirstChildOfClass("Backpack") or LP:WaitForChild("Backpack", 5)
+    local added = 0
+    if bp then
+        local ok, n = pcall(scanWorld, bp, nil, nil)
+        if ok and n then added = n end
+    end
+    TOOL.busy = false
+    queueSave()
+    return added
+end
+
+loadSavedNames()
+
+PlusTab:Button({
+    Title = "Ferramentas",
+    Desc = "Pega as ferramentas do jogo",
+    Callback = function()
+        task.spawn(function()
+            local n = collectAllTools()
+            notify(n .. " ferramenta(s) coletada(s).")
+        end)
+    end,
+})
+end
+
+do
+local GOTO = { cool = 0.75, last = 0, dist = 4, hold = 0.75 }
+
+local function norm(s)
+    return string.lower(((s or ""):gsub("@", ""):gsub("^%s+", ""):gsub("%s+$", "")))
+end
+
+local function initials(s)
+    local out = {}
+    for word in s:gmatch("[%w]+") do out[#out + 1] = word:sub(1, 1) end
+    return table.concat(out)
+end
+
+local function scorePlayer(plr, q)
+    local name = norm(plr.Name)
+    local disp = norm(plr.DisplayName)
+    if name == q or disp == q or tostring(plr.UserId) == q then return 0 end
+    if name:sub(1, #q) == q or disp:sub(1, #q) == q then return 1 end
+    if name:find(q, 1, true) or disp:find(q, 1, true) then return 2 end
+    local ini1, ini2 = initials(disp), initials(name)
+    if ini1:sub(1, #q) == q or ini2:sub(1, #q) == q then return 3 end
+    return nil
+end
+
+local function findPlayer(query)
+    local q = norm(query)
+    if q == "" then return nil end
+    local best, bestScore, bestLen = nil, math.huge, math.huge
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP then
+            local s = scorePlayer(plr, q)
+            if s then
+                local len = #plr.DisplayName
+                if s < bestScore or (s == bestScore and len < bestLen) then
+                    best, bestScore, bestLen = plr, s, len
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function gotoPlayer(plr)
+    if ORB.on or KFC.on then return end
+    local tChar = plr.Character
+    local troot = tChar and tChar:FindFirstChild("HumanoidRootPart")
+    local root, h = getRoot(), getHum()
+    if not troot or not root or not h or h.Health <= 0 then return end
+
+    if AV.part then avRemove() end
+    AV.hold = clock() + GOTO.hold
+
+    local tpos = troot.Position
+    local look = troot.CFrame.LookVector
+    local fx, fz = look.X, look.Z
+    local m = math.sqrt(fx * fx + fz * fz)
+    if m < 0.001 then
+        fx, fz, m = 0, -1, 1
+    end
+
+    local dest = V3(tpos.X + fx / m * GOTO.dist, tpos.Y, tpos.Z + fz / m * GOTO.dist)
+
+    root.AssemblyLinearVelocity = ZERO
+    root.AssemblyAngularVelocity = ZERO
+    root.CFrame = CF(dest, V3(tpos.X, dest.Y, tpos.Z))
+end
+
+local function handleGoto(text)
+    if clock() - GOTO.last < GOTO.cool then return end
+    local cmd, arg = (text or ""):match("^/(%S+)%s*(.-)%s*$")
+    if not cmd then return end
+    local c = norm(cmd)
+    if c ~= "goto" and c ~= "ir" and c ~= "go" then return end
+    if not arg or arg == "" then return end
+    GOTO.last = clock()
+    local plr = findPlayer(arg)
+    if plr then gotoPlayer(plr) end
+end
+
+local function hookChat()
+    if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+        for _, alias in ipairs({ "goto", "ir", "go" }) do
+            local old = TextChatService:FindFirstChild("DragonHub_" .. alias)
+            if old then pcall(old.Destroy, old) end
+            local cmd = Instance.new("TextChatCommand")
+            cmd.Name = "DragonHub_" .. alias
+            cmd.PrimaryAlias = "/" .. alias
+            cmd.Parent = TextChatService
+            GM:add(cmd)
+            cmd.Triggered:Connect(function(_, text) handleGoto(text) end)
+        end
+    else
+        GM:add(LP.Chatted:Connect(handleGoto))
+    end
+end
+
+hookChat()
+end
+
+local function runRemote(url)
+    local ok, err = pcall(function()
+        loadstring(game:HttpGet(url))()
+    end)
+    if not ok then
+        warn("[Dragon Hub X Lite] Falha ao carregar:", err)
+        notify("Falha ao carregar o script externo.")
+    end
+end
+
+PlusTab:Button({
+    Title = "Admin",
+    Desc = "Carrega comandos de admin",
+    Callback = function()
+        runRemote("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source")
+    end,
+})
+
+PlusTab:Button({
+    Title = "Emotes",
+    Desc = "Biblioteca de animações",
+    Callback = function()
+        runRemote("https://raw.githubusercontent.com/7yd7/Hub/refs/heads/Branch/GUIS/Emotes.lua")
+    end,
+})
+
+do
+local statsGui = Instance.new("ScreenGui")
+statsGui.Name = "DragonHubStats"
+statsGui.ResetOnSpawn = false
+statsGui.IgnoreGuiInset = true
+statsGui.DisplayOrder = 999
+safeParent(statsGui)
+GM:add(statsGui)
+
+local function makeLabel(posY)
+    local lbl = Instance.new("TextLabel")
+    lbl.AnchorPoint = Vector2.new(0, 1)
+    lbl.Position = UDim2.new(0, 10, 1, posY)
+    lbl.Size = UDim2.new(0, 160, 0, 16)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 14
+    lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+    lbl.TextStrokeTransparency = 0.4
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = statsGui
+    return lbl
+end
+
+local fpsLabel = makeLabel(-34)
+local pingLabel = makeLabel(-16)
+fpsLabel.Text = "FPS : --"
+pingLabel.Text = "Ping : --"
+
+do
+    local frames, last = 0, clock()
+    local shownFps, shownPing = -1, -1
+    GM:add(Heartbeat:Connect(function()
+        frames = frames + 1
+        local now = clock()
+        local elapsed = now - last
+        if elapsed >= 1 then
+            local fps = floor(frames / elapsed + 0.5)
+            if fps ~= shownFps then
+                shownFps = fps
+                fpsLabel.Text = "FPS : " .. fps
+            end
+            local ok, ping = pcall(LP.GetNetworkPing, LP)
+            local ms = ok and floor(ping * 1000 + 0.5) or 0
+            if ms ~= shownPing then
+                shownPing = ms
+                pingLabel.Text = "Ping : " .. ms
+            end
+            frames, last = 0, now
+        end
+    end))
+end
+
+end
+
+do
+    -- Anti AFK: o Roblox dispara Idled quando você fica parado.
+    -- Sem loop e sem monitorar teclas ou movimento.
+    local okVU, VirtualUser = pcall(game.GetService, game, "VirtualUser")
+    if okVU and VirtualUser then
+        GM:add(LP.Idled:Connect(function()
+            pcall(function()
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton2(Vector2.new())
+            end)
+        end))
+    end
+end
+
+local ESP = { on = false, highlights = {} }
+
+local ESP_COLOR = Color3.fromRGB(60, 255, 90)
+local ESP_BATCH = 4
+
+local function espMakeHighlight(char)
+    local hl = Instance.new("Highlight")
+    hl.Name = "DragonHubEspHL"
+    hl.FillColor = ESP_COLOR
+    hl.OutlineColor = ESP_COLOR
+    hl.FillTransparency = 0.35
+    hl.OutlineTransparency = 0
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Adornee = char
+    hl.Parent = char
+    return hl
+end
+
+local function espApplyTo(plr)
+    if not ESP.on or plr == LP then return end
+    local char = plr.Character
+    if not char then return end
+    local existing = ESP.highlights[plr]
+    if existing and existing.Parent == char then return end
+    if existing then pcall(existing.Destroy, existing) end
+    ESP.highlights[plr] = espMakeHighlight(char)
+end
+
+local function espRemoveFrom(plr)
+    local hl = ESP.highlights[plr]
+    if hl then
+        pcall(hl.Destroy, hl)
+        ESP.highlights[plr] = nil
+    end
+end
+
+local espCharConns = setmetatable({}, { __mode = "k" })
+local espApplyToken = 0
+
+local function espApplyAllBatched()
+    espApplyToken = espApplyToken + 1
+    local myToken = espApplyToken
+    task.spawn(function()
+        local count = 0
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if myToken ~= espApplyToken or not ESP.on then return end
+            espApplyTo(plr)
+            count = count + 1
+            if count % ESP_BATCH == 0 then
+                task.wait()
+            end
+        end
+    end)
+end
+
+local function espHookPlayer(plr)
+    if plr == LP or espCharConns[plr] then return end
+    espCharConns[plr] = plr.CharacterAdded:Connect(function()
+        if ESP.on then
+            task.defer(function()
+                if plr.Parent and ESP.on then espApplyTo(plr) end
+            end)
+        end
+    end)
+    if ESP.on and plr.Character then espApplyTo(plr) end
+end
+
+local function espUnhookPlayer(plr)
+    local c = espCharConns[plr]
+    if c then c:Disconnect(); espCharConns[plr] = nil end
+    espRemoveFrom(plr)
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do
+    espHookPlayer(plr)
+end
+
+GM:add(Players.PlayerAdded:Connect(espHookPlayer))
+GM:add(Players.PlayerRemoving:Connect(espUnhookPlayer))
+
+local function setEspPlayers(value)
+    ESP.on = value
+    if value then
+        espApplyAllBatched()
+    else
+        espApplyToken = espApplyToken + 1
+        for plr in pairs(ESP.highlights) do
+            espRemoveFrom(plr)
+        end
+    end
+end
+
+GM:add(function()
+    ESP.on = false
+    espApplyToken = espApplyToken + 1
+    for plr in pairs(ESP.highlights) do espRemoveFrom(plr) end
+    for _, c in pairs(espCharConns) do c:Disconnect() end
+end)
+
+EspTab:Toggle({
+    Title = "Esp",
+    Desc = "Destaca os jogadores em verde",
+    Value = false,
+    Callback = setEspPlayers,
+})
+
+local function onCharacter(char)
+    charMaid:clean()
+    restoreClearance()
+    Char.token = Char.token + 1
+    local token = Char.token
+
+    Char.model = char
+    local hum = char:WaitForChild("Humanoid", 10)
+    local root = char:WaitForChild("HumanoidRootPart", 10)
+    if token ~= Char.token then return end
+    Char.hum, Char.root = hum, root
+    if not hum or not root then return end
+    Char.animator = hum:WaitForChild("Animator", 5) or char:FindFirstChildWhichIsA("Animator", true)
+    if token ~= Char.token then return end
+
+    DK_ACTIVE = false
+    dkReset()
+    avRemove()
+    avFilter()
+    if (AV.on or VF.on) and not AV.conn then AV.conn = Heartbeat:Connect(avStep) end
+
+    NC.list = {}
+    NC.idx = {}
+    NC.orig = weakSet()
+    NC.touch = weakSet()
+    NC.touchOff = false
+    for _, d in ipairs(char:GetDescendants()) do ncTrack(d) end
+    charMaid:add(char.DescendantAdded:Connect(ncTrack))
+    charMaid:add(char.DescendantRemoving:Connect(ncUntrack))
+    charMaid:add(hum:GetPropertyChangedSignal("WalkSpeed"):Connect(onSpeedChanged))
+
+    applySpeed()
+
+    restoreParts()
+    if ORB.on then
+        lightenParts()
+        orbSetState(hum, true)
+    end
+
+    KFC.release()
+    kfcReset()
+
+    if DK.on then dkPreload() end
+    if EM.active then
+        emAttach()
+        emApplyPlaying()
+    end
+
+    task.delay(1, function()
+        if token == Char.token then
+            task.spawn(restoreTools)
+        end
+    end)
+end
+
+GM:add(LP.CharacterAdded:Connect(function(char)
+    task.spawn(onCharacter, char)
+end))
+
+if LP.Character then
+    task.spawn(onCharacter, LP.Character)
+end
+
+local unloaded = false
+
+local function Unload()
+    if unloaded then return end
+    unloaded = true
+
+    Char.token = Char.token + 1
+    TOOL.token = TOOL.token + 1
+
+    pcall(setDropkick, false)
+    if ORB.on then pcall(orbStop) end
+    pcall(kfcStop)
+    pcall(kfcReset)
+    pcall(setVoidFly, false)
+    pcall(setAntiVoid, false)
+    pcall(setNoclip, "user", nil)
+    pcall(setEmoteSpeed, 1)
+
+    if clickConn then clickConn:Disconnect(); clickConn = nil end
+    if LOOP.conn then LOOP.conn:Disconnect(); LOOP.conn = nil end
+    if kfcPostConn then kfcPostConn:Disconnect(); kfcPostConn = nil end
+    speedSet = false
+
+    restoreClearance()
+    dkUI(false)
+    avUI(false)
+
+    GM:clean()
+    charMaid:clean()
+    TOOL.maid:clean()
+    for name, c in pairs(TOOL.clones) do
+        pcall(c.Destroy, c)
+        TOOL.clones[name] = nil
+    end
+
+    pcall(function() Window:Destroy() end)
+
+    if ENV.DragonHubLite_Unload == Unload then
+        ENV.DragonHubLite_Unload = nil
+    end
+end
+
+ENV.DragonHubLite_Unload = Unload
+
+do
+    -- Modo FPS: desliga sombras, partículas e efeitos visuais (volta ao desligar).
+    local Lighting = game:GetService("Lighting")
+    local saved, conns = {}, {}
+    local run, oldCap = 0, nil
+
+    local function set(inst, prop, value)
+        pcall(function()
+            local old = inst[prop]
+            local t = saved[inst]
+            if not t then t = {}; saved[inst] = t end
+            if t[prop] == nil then t[prop] = old end
+            inst[prop] = value
+        end)
+    end
+
+    local function restore(inst)
+        local t = saved[inst]
+        if not t then return end
+        saved[inst] = nil
+        for prop, value in pairs(t) do pcall(function() inst[prop] = value end) end
+    end
+
+    local function apply(d)
+        if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Smoke") or d:IsA("Fire")
+            or d:IsA("Sparkles") or d:IsA("PostEffect") then
+            set(d, "Enabled", false)
+        end
+    end
+
+    local function setBoost(on)
+        run = run + 1
+        for i = #conns, 1, -1 do conns[i]:Disconnect(); conns[i] = nil end
+        if not on then
+            for inst in pairs(saved) do restore(inst) end
+            if oldCap and typeof(setfpscap) == "function" then pcall(setfpscap, oldCap) end
+            oldCap = nil
+            return
+        end
+        if typeof(setfpscap) == "function" then
+            oldCap = oldCap or (typeof(getfpscap) == "function" and getfpscap()) or 60
+            pcall(setfpscap, 240)
+        end
+        set(Lighting, "GlobalShadows", false)
+        local terrain = WS:FindFirstChildOfClass("Terrain")
+        if terrain then
+            set(terrain, "WaterWaveSize", 0)
+            set(terrain, "WaterReflectance", 0)
+        end
+        for _, d in ipairs(Lighting:GetChildren()) do apply(d) end
+        conns[1] = WS.DescendantAdded:Connect(apply)
+        conns[2] = WS.DescendantRemoving:Connect(restore)
+        conns[3] = Lighting.ChildAdded:Connect(apply)
+        local my = run
+        task.spawn(function()
+            for i, d in ipairs(WS:GetDescendants()) do
+                if my ~= run then return end
+                apply(d)
+                if i % 500 == 0 then task.wait() end
+            end
+        end)
+    end
+
+    PlusTab:Toggle({
+        Title = "Modo FPS",
+        Desc = "Desliga sombras e efeitos para ganhar FPS",
+        Value = false,
+        Callback = setBoost,
+    })
+    GM:add(function() setBoost(false) end)
+end
+
+PlusTab:Button({
+    Title = "Descarregar",
+    Desc = "Desliga tudo e remove o hub",
+    Callback = Unload,
+})
+
+notify("Obrigado por comparecer, Senhor(a).")
