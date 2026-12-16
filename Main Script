@@ -1678,8 +1678,8 @@ PlayerTab:Toggle({
 })
 
 PlayerTab:Toggle({
-    Title = "Todos",
-    Desc = "Dropkick em todos os jogadores",
+    Title = "Matar Todos",
+    Desc = "Mata todos os jogadores",
     Value = false,
     Callback = function(value)
         if value then
