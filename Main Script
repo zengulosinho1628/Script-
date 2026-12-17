@@ -1,4 +1,4 @@
--- ===== WHITELIST POR USERID =====
+-- ===== WHITELIST POR USERID =====
 local ALLOWED_IDS = {
     [11193523075] = true,
     [7145723839] = true,
@@ -40,7 +40,7 @@ local LP = Players.LocalPlayer
 local WS = workspace
 local Heartbeat, Stepped = RunService.Heartbeat, RunService.Stepped
 local V3, CF, ZERO = Vector3.new, CFrame.new, Vector3.zero
-local clamp, floor, abs, cos, sin, exp = math.clamp, math.floor, math.abs, math.cos, math.sin, math.exp
+local clamp, floor, abs, cos, sin = math.clamp, math.floor, math.abs, math.cos, math.sin
 local pi2 = math.pi * 2
 local clock = os.clock
 local PR = Enum.AnimationPriority
@@ -48,22 +48,20 @@ local HST = Enum.HumanoidStateType
 local RFT = Enum.RaycastFilterType
 local HRT = Enum.HumanoidRigType
 
-local ORB_SPEED = 68
-local ORB_RADIUS = 1
-local ORB_DELAY = 0.1
-local ORB_MIN_FRAMES = 4
-local ORB_SPIN = 50000
+local OC = { SPEED = 68, RADIUS = 1, DELAY = 0.1, MIN_FRAMES = 4, SPIN = 50000 }
 local DK_SPIN = 50000
 local SPEED_MAX = 67
 local DK_TILT_LIMIT = 0.95
 
-local KFC_LEAD = 1            -- previsão do movimento do alvo (0 desliga)
-local KFC_FREEZE_PAD = 0.1    -- quanto antes do fim o "Atrás Fofo" trava (segundos)
-local KFC_ANIM_DEFAULT = 1.5
-local KFC_ANIM_MIN = 1
-local KFC_ANIM_MAX = 3
-local KFC_TP_DIST = 15
-local HUG_DIST = 1
+local KC = {
+    LEAD = 1,            -- previsão do movimento do alvo (0 desliga)
+    FREEZE_PAD = 0.1,    -- quanto antes do fim o "Atrás Fofo" trava (segundos)
+    ANIM_DEFAULT = 1.5,
+    ANIM_MIN = 1,
+    ANIM_MAX = 3,
+    TP_DIST = 15,
+    HUG = 1,
+}
 local KFC_EMOTE = {
     Behind = 126680028271116,
     Sit = 126614732606871,
@@ -191,7 +189,7 @@ local KFC = {
     token = 0,
     nextCheck = 0,
     savedAuto = nil,
-    dist = KFC_ANIM_DEFAULT,
+    dist = KC.ANIM_DEFAULT,
 }
 
 local function kfcMode()
@@ -451,14 +449,14 @@ end
 ----------------------------------------------------------------
 local OTH = { orig = weakSet() }
 
-local function othersPart(p)
+function OTH.part(p)
     if p.CanCollide then
         OTH.orig[p] = true
         p.CanCollide = false
     end
 end
 
-local function othersNoCollide()
+function OTH.noCollide()
     local plrs = Players:GetPlayers()
     for i = 1, #plrs do
         local plr = plrs[i]
@@ -469,10 +467,10 @@ local function othersNoCollide()
                 for j = 1, #kids do
                     local d = kids[j]
                     if d:IsA("BasePart") then
-                        othersPart(d)
+                        OTH.part(d)
                     elseif d:IsA("Tool") then
                         local hd = d:FindFirstChild("Handle")
-                        if hd and hd:IsA("BasePart") then othersPart(hd) end
+                        if hd and hd:IsA("BasePart") then OTH.part(hd) end
                     end
                 end
             end
@@ -480,19 +478,21 @@ local function othersNoCollide()
     end
 end
 
-local function othersRestore()
+function OTH.restore()
     for p in pairs(OTH.orig) do
         if p.Parent then pcall(function() p.CanCollide = true end) end
         OTH.orig[p] = nil
     end
 end
 
-local AF = { safe = nil }
-local AF_LIN = 85      -- velocidade horizontal máxima aceita (studs/s)
-local AF_UP = 100      -- velocidade máxima para cima
-local AF_ANG = 20      -- rotação máxima do seu boneco (rad/s)
-local AF_PUSH = 1.25   -- tolerância sobre o seu WalkSpeed antes de segurar o empurrão
-local AF_IDLE = 6      -- parado no chão: qualquer deslize acima disso é zerado
+local AF = {
+    safe = nil,
+    LIN = 85,    -- velocidade horizontal máxima aceita (studs/s)
+    UP = 100,    -- velocidade máxima para cima
+    ANG = 20,    -- rotação máxima do seu boneco (rad/s)
+    PUSH = 1.25, -- tolerância sobre o seu WalkSpeed antes de segurar o empurrão
+    IDLE = 6,    -- parado no chão: qualquer deslize acima disso é zerado
+}
 
 afStep = function()
     if not NC.src.user or DK_ACTIVE or ORB.on or KFC.on then
@@ -509,7 +509,7 @@ afStep = function()
     local horiz = math.sqrt(lv.X * lv.X + lv.Z * lv.Z)
 
     -- Fling: zera tudo e volta para onde você estava um instante antes.
-    if horiz > AF_LIN or lv.Y > AF_UP or av.Magnitude > AF_ANG then
+    if horiz > AF.LIN or lv.Y > AF.UP or av.Magnitude > AF.ANG then
         root.AssemblyLinearVelocity = ZERO
         root.AssemblyAngularVelocity = ZERO
         if AF.safe then root.CFrame = AF.safe end
@@ -517,11 +517,11 @@ afStep = function()
     end
 
     -- Empurrão: não deixa a velocidade passar do que o seu boneco consegue andar.
-    local limit = math.max(h.WalkSpeed, 16) * AF_PUSH + 4
+    local limit = math.max(h.WalkSpeed, 16) * AF.PUSH + 4
     if horiz > limit then
         local s = limit / horiz
         root.AssemblyLinearVelocity = V3(lv.X * s, lv.Y, lv.Z * s)
-    elseif horiz > AF_IDLE and h.MoveDirection.Magnitude < 0.01 and h.FloorMaterial ~= Enum.Material.Air then
+    elseif horiz > AF.IDLE and h.MoveDirection.Magnitude < 0.01 and h.FloorMaterial ~= Enum.Material.Air then
         root.AssemblyLinearVelocity = V3(0, lv.Y, 0)
     end
 
@@ -551,10 +551,10 @@ ncStep = function()
     end
 
     if src.user then
-        othersNoCollide()
+        OTH.noCollide()
         afStep()
     elseif next(OTH.orig) then
-        othersRestore()
+        OTH.restore()
     end
 
     -- Só o Dropkick mexe nas peças do mapa. O No Clip normal altera apenas
@@ -573,7 +573,7 @@ local function ncRestore()
         if p.Parent and o ~= nil then p.CanCollide = o end
     end
     if NC.touchOff then ncRestoreTouch() end
-    othersRestore()
+    OTH.restore()
 end
 
 local function setNoclip(source, on)
@@ -1083,6 +1083,8 @@ local function setDropkick(value)
     end
 end
 
+local orbSetState, orbStop, orbStart
+do
 local aliveCache = setmetatable({}, { __mode = "k" })
 
 local function alive(p)
@@ -1153,7 +1155,7 @@ orbStep = function(dt)
         tr = alive(ORB.target)
         local due
         if tr then
-            due = (now - ORB.lastSwitch >= ORB_DELAY) and ORB.frames >= ORB_MIN_FRAMES
+            due = (now - ORB.lastSwitch >= OC.DELAY) and ORB.frames >= OC.MIN_FRAMES
         else
             due = now >= ORB.retryAt
         end
@@ -1181,18 +1183,18 @@ orbStep = function(dt)
 
     if not tr then return end
 
-    local a = (ORB.angle + ORB_SPEED * dt) % pi2
+    local a = (ORB.angle + OC.SPEED * dt) % pi2
     ORB.angle = a
     local tp = tr.Position
-    root.CFrame = CF(tp.X + cos(a) * ORB_RADIUS, tp.Y, tp.Z + sin(a) * ORB_RADIUS) * CFrame.Angles(0, a, 0)
+    root.CFrame = CF(tp.X + cos(a) * OC.RADIUS, tp.Y, tp.Z + sin(a) * OC.RADIUS) * CFrame.Angles(0, a, 0)
     root.AssemblyLinearVelocity = ZERO
     local av = root.AssemblyAngularVelocity
-    if abs(av.Y - ORB_SPIN) > 1 or av.X * av.X + av.Z * av.Z > 1 then
-        root.AssemblyAngularVelocity = V3(0, ORB_SPIN, 0)
+    if abs(av.Y - OC.SPIN) > 1 or av.X * av.X + av.Z * av.Z > 1 then
+        root.AssemblyAngularVelocity = V3(0, OC.SPIN, 0)
     end
 end
 
-local function orbSetState(h, on)
+orbSetState = function(h, on)
     if not h then return end
     if on then
         ORB.savedAuto = h.AutoRotate
@@ -1205,7 +1207,7 @@ local function orbSetState(h, on)
     end
 end
 
-local function orbStop()
+orbStop = function()
     ORB.on = false
     ORB.mode = nil
     ORB.target = nil
@@ -1221,13 +1223,13 @@ local function orbStop()
     applySpeed()
 end
 
-local function orbStart(mode)
+orbStart = function(mode)
     if ORB.on then orbStop() end
     if DK.spinning then dkCancel(false) end
     ORB.on = true
     ORB.mode = mode
     ORB.lastSwitch = 0
-    ORB.frames = ORB_MIN_FRAMES
+    ORB.frames = OC.MIN_FRAMES
     ORB.retryAt = 0
     ORB.target = nil
     ORB.visited = weakSet()
@@ -1242,6 +1244,7 @@ local function orbStart(mode)
     orbSetState(getHum(), true)
     LOOP.orb = true
     loopRefresh()
+end
 end
 
 ----------------------------------------------------------------
@@ -1420,7 +1423,7 @@ local function kfcFreeze()
     local t = KFC.track
     if not t or KFC.trackId ~= KFC_EMOTE["Cute Behind"] then return end
     if not t.IsPlaying or t.Speed == 0 or t.Length <= 0 then return end
-    local last = t.Length - KFC_FREEZE_PAD
+    local last = t.Length - KC.FREEZE_PAD
     local now = t.TimePosition
     -- "voltou no tempo" = o emote virou o ciclo entre dois frames
     if now >= last or now + 0.2 < (KFC.lastTime or 0) then
@@ -1537,7 +1540,7 @@ local function kfcMove()
     if ALLOWED_IDS[LP.UserId] and ALLOWED_IDS[plr.UserId] then
         if now >= KFC.peerNext then
             KFC.peerNext = now + 0.25
-            KFC.peerActive = peerPlaying(plr) and (tRoot.Position - root.Position).Magnitude < KFC_TP_DIST
+            KFC.peerActive = peerPlaying(plr) and (tRoot.Position - root.Position).Magnitude < KC.TP_DIST
         end
     else
         KFC.peerActive = false
@@ -1567,13 +1570,13 @@ local function kfcMove()
         if now >= (KFC.pingAt or 0) then
             KFC.pingAt = now + 0.5
             local ok, ping = pcall(LP.GetNetworkPing, LP)
-            KFC.lead = ok and clamp(ping, 0, 0.15) * KFC_LEAD or 0
+            KFC.lead = ok and clamp(ping, 0, 0.15) * KC.LEAD or 0
         end
         local vel = tRoot.AssemblyLinearVelocity
         local tpos = tRoot.Position + V3(vel.X, 0, vel.Z) * KFC.lead
 
         local mode = kfcMode()
-        local d = KFC.hug and HUG_DIST or KFC.dist
+        local d = KFC.hug and KC.HUG or KFC.dist
         local pos, face
         if mode == "Sit" then
             pos = tpos + V3(0, 1.5 + d, 0)
@@ -1635,56 +1638,6 @@ local function kfcStart(kind)
     end
     kfcMove() -- vai na hora, sem esperar o próximo frame
     return true
-end
-
-local function playerNames()
-    local t = {}
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP then t[#t + 1] = p.Name end
-    end
-    table.sort(t)
-    if #t == 0 then t[1] = "(nenhum)" end
-    return t
-end
-
-local function exceptionNames()
-    local seen, t = {}, {}
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP then
-            seen[p.Name] = true
-            t[#t + 1] = p.Name
-        end
-    end
-    for name in pairs(ORB.exceptions) do
-        if not seen[name] then t[#t + 1] = name end
-    end
-    table.sort(t)
-    if #t == 0 then t[1] = "(nenhum)" end
-    return t
-end
-
-local function readSelection(value)
-    local set = {}
-    local function add(v)
-        if type(v) == "string" then
-            if v ~= "(nenhum)" and v ~= "Null" then set[v] = true end
-        elseif type(v) == "table" then
-            local s = v.Title or v.Name or v.Value
-            if type(s) == "string" then add(s) end
-        end
-    end
-    if type(value) == "table" then
-        for k, v in pairs(value) do
-            if type(k) == "string" and v == true then
-                add(k)
-            else
-                add(v)
-            end
-        end
-    else
-        add(value)
-    end
-    return set
 end
 
 local AV_CHECK = 3
@@ -1900,6 +1853,57 @@ PlayerTab:Toggle({
     end,
 })
 
+do
+local function playerNames()
+    local t = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then t[#t + 1] = p.Name end
+    end
+    table.sort(t)
+    if #t == 0 then t[1] = "(nenhum)" end
+    return t
+end
+
+local function exceptionNames()
+    local seen, t = {}, {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then
+            seen[p.Name] = true
+            t[#t + 1] = p.Name
+        end
+    end
+    for name in pairs(ORB.exceptions) do
+        if not seen[name] then t[#t + 1] = name end
+    end
+    table.sort(t)
+    if #t == 0 then t[1] = "(nenhum)" end
+    return t
+end
+
+local function readSelection(value)
+    local set = {}
+    local function add(v)
+        if type(v) == "string" then
+            if v ~= "(nenhum)" and v ~= "Null" then set[v] = true end
+        elseif type(v) == "table" then
+            local s = v.Title or v.Name or v.Value
+            if type(s) == "string" then add(s) end
+        end
+    end
+    if type(value) == "table" then
+        for k, v in pairs(value) do
+            if type(k) == "string" and v == true then
+                add(k)
+            else
+                add(v)
+            end
+        end
+    else
+        add(value)
+    end
+    return set
+end
+
 local initialNames = playerNames()
 ORB.selected = initialNames[1] ~= "(nenhum)" and initialNames[1] or nil
 
@@ -2032,6 +2036,7 @@ PlayerTab:Button({
         notify("Lista de jogadores atualizada.")
     end,
 })
+end
 
 -- Seguir, Abraço e Hug Haruzinha são exclusivos entre si.
 do
@@ -2095,11 +2100,11 @@ PlayerTab:Slider({
     Title = "Distância",
     Desc = "Distância até o jogador escolhido",
     Step = 0.1,
-    Value = { Min = KFC_ANIM_MIN, Max = KFC_ANIM_MAX, Default = KFC_ANIM_DEFAULT },
+    Value = { Min = KC.ANIM_MIN, Max = KC.ANIM_MAX, Default = KC.ANIM_DEFAULT },
     Callback = function(value)
         local n = tonumber(value)
         if not n then return end
-        KFC.dist = clamp(n, KFC_ANIM_MIN, KFC_ANIM_MAX)
+        KFC.dist = clamp(n, KC.ANIM_MIN, KC.ANIM_MAX)
     end,
 })
 
@@ -2616,10 +2621,9 @@ end
 hookChat()
 end
 
-local runRemote
 do
 local last = {}
-function runRemote(url)
+local function runRemote(url)
     if last[url] and clock() - last[url] < 10 then
         notify("Já foi solicitado, aguarde.")
         return
@@ -2633,7 +2637,6 @@ function runRemote(url)
         warn("[Dragon Hub X Lite] Falha ao carregar:", err)
         notify("Falha ao carregar o script externo.")
     end
-end
 end
 
 PlusTab:Button({
@@ -2651,6 +2654,7 @@ PlusTab:Button({
         runRemote("https://raw.githubusercontent.com/7yd7/Hub/refs/heads/Branch/GUIS/Emotes.lua")
     end,
 })
+end
 
 do
 local statsGui = Instance.new("ScreenGui")
@@ -2721,6 +2725,7 @@ do
     end
 end
 
+do
 local ESP = { on = false, highlights = {} }
 
 local ESP_COLOR = Color3.fromRGB(60, 255, 90)
@@ -2826,6 +2831,7 @@ EspTab:Toggle({
     Value = false,
     Callback = setEspPlayers,
 })
+end
 
 local function onCharacter(char)
     charMaid:clean()
@@ -2924,7 +2930,7 @@ local function Unload()
         end
     end
 
-    othersRestore()
+    OTH.restore()
     restoreClearance()
     dkUI(false)
     avUI(false)
