@@ -1237,11 +1237,17 @@ function KFC.release()
     KFC.token = KFC.token + 1
     setNoclip("kfc", nil)
     kfcStopTrack()
-    kfcSetState(getHum(), false)
-    local r = getRoot()
-    if r then
-        r.AssemblyLinearVelocity = ZERO
-        r.AssemblyAngularVelocity = ZERO
+    if ORB.on then
+        -- A órbita está controlando o boneco: só guarda o AutoRotate certo para quando ela parar.
+        ORB.savedAuto = KFC.savedAuto
+        KFC.savedAuto = nil
+    else
+        kfcSetState(getHum(), false)
+        local r = getRoot()
+        if r then
+            r.AssemblyLinearVelocity = ZERO
+            r.AssemblyAngularVelocity = ZERO
+        end
     end
     KFC.cf = nil
     KFC.holding = false
@@ -1917,13 +1923,13 @@ clickParams.FilterType = RFT.Exclude
 clickParams.IgnoreWater = true
 local clickList = {}
 
-local function clickTp()
+local function clickTp(tap)
     if ORB.on or KFC.on then return end
     local cam = WS.CurrentCamera
     local root, h = getRoot(), getHum()
     if not cam or not root or not h or h.Health <= 0 then return end
 
-    local m = UIS:GetMouseLocation()
+    local m = tap or UIS:GetMouseLocation()
     local ray = cam:ViewportPointToRay(m.X, m.Y)
 
     clickList[1] = Char.model
@@ -1945,10 +1951,15 @@ PlusTab:Toggle({
     Callback = function(value)
         if value then
             if clickConn then return end
-            clickConn = UIS.InputBegan:Connect(function(input, gpe)
+            local mouse = UIS.InputBegan:Connect(function(input, gpe)
                 if gpe or input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
                 clickTp()
             end)
+            -- Celular: toque no mundo (arrastar a câmera não conta).
+            local touch = UIS.TouchTapInWorld:Connect(function(position, gpe)
+                if not gpe then clickTp(position) end
+            end)
+            clickConn = { Disconnect = function() mouse:Disconnect(); touch:Disconnect() end }
         elseif clickConn then
             clickConn:Disconnect()
             clickConn = nil
@@ -2291,6 +2302,10 @@ PlusTab:Button({
     Title = "Ferramentas",
     Desc = "Pega as ferramentas do jogo",
     Callback = function()
+        if TOOL.busy then
+            notify("Ainda estou procurando, aguarde.")
+            return
+        end
         task.spawn(function()
             local n = collectAllTools()
             notify(n .. " ferramenta(s) coletada(s).")
@@ -2398,14 +2413,24 @@ end
 hookChat()
 end
 
-local function runRemote(url)
+local runRemote
+do
+local last = {}
+function runRemote(url)
+    if last[url] and clock() - last[url] < 10 then
+        notify("Já foi solicitado, aguarde.")
+        return
+    end
+    last[url] = clock()
     local ok, err = pcall(function()
         loadstring(game:HttpGet(url))()
     end)
     if not ok then
+        last[url] = nil
         warn("[Dragon Hub X Lite] Falha ao carregar:", err)
         notify("Falha ao carregar o script externo.")
     end
+end
 end
 
 PlusTab:Button({
