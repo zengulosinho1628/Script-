@@ -1,4 +1,4 @@
--- ===== WHITELIST POR USERID =====
+-- ===== WHITELIST POR USERID =====
 local ALLOWED_IDS = {
     [11193523075] = true,
     [7145723839] = true,
@@ -257,8 +257,9 @@ local function isEmote(track)
 end
 
 -- Loop único: uma só conexão Stepped que chama apenas o que está ativo.
-local LOOP = { conn = nil, noclip = false, dk = false, orb = false }
-local orbStep, dkSpinStep, ncStep
+-- O No Clip também ganha um Heartbeat (depois da física) para o anti-fling.
+local LOOP = { conn = nil, hb = nil, noclip = false, dk = false, orb = false }
+local orbStep, dkSpinStep, ncStep, afStep
 
 local function loopStep(_, dt)
     if LOOP.orb then orbStep(dt) end
@@ -273,6 +274,14 @@ local function loopRefresh()
     elseif LOOP.conn then
         LOOP.conn:Disconnect()
         LOOP.conn = nil
+    end
+
+    -- Heartbeat roda DEPOIS da física: corta o impulso do fling antes de replicar.
+    if LOOP.noclip then
+        if not LOOP.hb then LOOP.hb = Heartbeat:Connect(function() afStep() end) end
+    elseif LOOP.hb then
+        LOOP.hb:Disconnect()
+        LOOP.hb = nil
     end
 end
 
@@ -311,6 +320,8 @@ local function ncTrack(p)
         NC.idx[p] = n
         NC.orig[p] = p.CanCollide
         NC.touch[p] = p.CanTouch
+        -- Peça nova (respawn, acessório, ferramenta) já nasce sem colisão: zero delay.
+        if LOOP.noclip then pcall(function() p.CanCollide = false end) end
     end
 end
 
@@ -430,6 +441,97 @@ local function ncRestoreTouch()
     NC.touchOff = false
 end
 
+----------------------------------------------------------------
+-- NO CLIP AGRESSIVO (só quando o No Clip do usuário está ligado)
+-- 1) Peças de TODOS os outros jogadores ficam sem colisão no seu cliente.
+-- 2) Anti-fling: velocidade/rotação absurda é zerada e você volta para a
+--    última posição boa (antes e depois da física).
+-- 3) Trava de empurrão: nada te move além da sua própria velocidade.
+-- O Dropkick, o Matar Todos e o Seguir NÃO são afetados.
+----------------------------------------------------------------
+local OTH = { orig = weakSet() }
+
+local function othersPart(p)
+    if p.CanCollide then
+        OTH.orig[p] = true
+        p.CanCollide = false
+    end
+end
+
+local function othersNoCollide()
+    local plrs = Players:GetPlayers()
+    for i = 1, #plrs do
+        local plr = plrs[i]
+        if plr ~= LP then
+            local c = plr.Character
+            if c then
+                local kids = c:GetChildren()
+                for j = 1, #kids do
+                    local d = kids[j]
+                    if d:IsA("BasePart") then
+                        othersPart(d)
+                    elseif d:IsA("Tool") then
+                        local hd = d:FindFirstChild("Handle")
+                        if hd and hd:IsA("BasePart") then othersPart(hd) end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function othersRestore()
+    for p in pairs(OTH.orig) do
+        if p.Parent then pcall(function() p.CanCollide = true end) end
+        OTH.orig[p] = nil
+    end
+end
+
+local AF = { safe = nil }
+local AF_LIN = 85      -- velocidade horizontal máxima aceita (studs/s)
+local AF_UP = 100      -- velocidade máxima para cima
+local AF_ANG = 20      -- rotação máxima do seu boneco (rad/s)
+local AF_PUSH = 1.25   -- tolerância sobre o seu WalkSpeed antes de segurar o empurrão
+local AF_IDLE = 6      -- parado no chão: qualquer deslize acima disso é zerado
+
+afStep = function()
+    if not NC.src.user or DK_ACTIVE or ORB.on or KFC.on then
+        AF.safe = nil
+        return
+    end
+    local root, h = getRoot(), getHum()
+    if not root or not h or h.Health <= 0 or h.SeatPart then
+        AF.safe = nil
+        return
+    end
+
+    local lv, av = root.AssemblyLinearVelocity, root.AssemblyAngularVelocity
+    local horiz = math.sqrt(lv.X * lv.X + lv.Z * lv.Z)
+
+    -- Fling: zera tudo e volta para onde você estava um instante antes.
+    if horiz > AF_LIN or lv.Y > AF_UP or av.Magnitude > AF_ANG then
+        root.AssemblyLinearVelocity = ZERO
+        root.AssemblyAngularVelocity = ZERO
+        if AF.safe then root.CFrame = AF.safe end
+        return
+    end
+
+    -- Empurrão: não deixa a velocidade passar do que o seu boneco consegue andar.
+    local limit = math.max(h.WalkSpeed, 16) * AF_PUSH + 4
+    if horiz > limit then
+        local s = limit / horiz
+        root.AssemblyLinearVelocity = V3(lv.X * s, lv.Y, lv.Z * s)
+    elseif horiz > AF_IDLE and h.MoveDirection.Magnitude < 0.01 and h.FloorMaterial ~= Enum.Material.Air then
+        root.AssemblyLinearVelocity = V3(0, lv.Y, 0)
+    end
+
+    if av.Magnitude > 1 then
+        root.AssemblyAngularVelocity = ZERO
+    end
+
+    AF.safe = root.CFrame
+end
+
 ncStep = function()
     local src = NC.src
     local dropkick = src.dropkick or src.orbit
@@ -448,6 +550,13 @@ ncStep = function()
         end
     end
 
+    if src.user then
+        othersNoCollide()
+        afStep()
+    elseif next(OTH.orig) then
+        othersRestore()
+    end
+
     -- Só o Dropkick mexe nas peças do mapa. O No Clip normal altera apenas
     -- o seu boneco, então o chão nunca é desativado.
     if dropkick then
@@ -464,6 +573,7 @@ local function ncRestore()
         if p.Parent and o ~= nil then p.CanCollide = o end
     end
     if NC.touchOff then ncRestoreTouch() end
+    othersRestore()
 end
 
 local function setNoclip(source, on)
@@ -1758,7 +1868,7 @@ PlayerTab:Slider({
 
 PlayerTab:Toggle({
     Title = "No Clip",
-    Desc = "Atravesse jogadores e paredes",
+    Desc = "Atravesse jogadores e paredes (anti-fling ativo)",
     Value = false,
     Callback = function(value) setNoclip("user", value or nil) end,
 })
@@ -2724,6 +2834,18 @@ local function onCharacter(char)
     local token = Char.token
 
     Char.model = char
+
+    -- No Clip já vale no primeiro frame do respawn, sem esperar Humanoid/Root.
+    NC.list = {}
+    NC.idx = {}
+    NC.orig = weakSet()
+    NC.touch = weakSet()
+    NC.touchOff = false
+    AF.safe = nil
+    for _, d in ipairs(char:GetDescendants()) do ncTrack(d) end
+    charMaid:add(char.DescendantAdded:Connect(ncTrack))
+    charMaid:add(char.DescendantRemoving:Connect(ncUntrack))
+
     local hum = char:WaitForChild("Humanoid", 10)
     local root = char:WaitForChild("HumanoidRootPart", 10)
     if token ~= Char.token then return end
@@ -2738,14 +2860,6 @@ local function onCharacter(char)
     avFilter()
     if (AV.on or VF.on) and not AV.conn then AV.conn = Heartbeat:Connect(avStep) end
 
-    NC.list = {}
-    NC.idx = {}
-    NC.orig = weakSet()
-    NC.touch = weakSet()
-    NC.touchOff = false
-    for _, d in ipairs(char:GetDescendants()) do ncTrack(d) end
-    charMaid:add(char.DescendantAdded:Connect(ncTrack))
-    charMaid:add(char.DescendantRemoving:Connect(ncUntrack))
     charMaid:add(hum:GetPropertyChangedSignal("WalkSpeed"):Connect(onSpeedChanged))
 
     applySpeed()
@@ -2800,6 +2914,7 @@ local function Unload()
 
     if clickConn then clickConn:Disconnect(); clickConn = nil end
     if LOOP.conn then LOOP.conn:Disconnect(); LOOP.conn = nil end
+    if LOOP.hb then LOOP.hb:Disconnect(); LOOP.hb = nil end
     if kfcPostConn then kfcPostConn:Disconnect(); kfcPostConn = nil end
     if speedSet then
         speedSet = false
@@ -2809,6 +2924,7 @@ local function Unload()
         end
     end
 
+    othersRestore()
     restoreClearance()
     dkUI(false)
     avUI(false)
