@@ -23,7 +23,7 @@ local okUI, WindUI = pcall(function()
     return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 end)
 if not okUI or not WindUI then
-    warn("[Dragon Hub X Lite] Falha ao carregar o WindUI:", WindUI)
+    warn("[Zen Hub] Falha ao carregar o WindUI:", WindUI)
     return
 end
 
@@ -116,7 +116,7 @@ local GM = newMaid()
 
 local function notify(content)
     pcall(function()
-        WindUI:Notify({ Title = "Dragon Hub X Lite", Content = content, Duration = 4 })
+        WindUI:Notify({ Title = "Zen Hub", Content = content, Duration = 4 })
     end)
 end
 
@@ -574,12 +574,12 @@ end
 -- Quem não está na lista recebe o aviso e precisa da key de visitante.
 if not ALLOWED_IDS[LPlayer.UserId] then
     pcall(function()
-        WindUI:Notify({ Title = "Dragon Hub X Lite", Content = "Tente o sistema, errou, kick.", Duration = 10 })
+        WindUI:Notify({ Title = "Zen Hub", Content = "Tente o sistema, errou, kick.", Duration = 10 })
     end)
 end
 
 local Window = WindUI:CreateWindow({
-    Title = "Dragon Hub X Lite",
+    Title = "Zen Hub",
     Icon = "flame",
     Author = "Haruzinha Queen",
     Folder = "DragonHubLite",
@@ -624,7 +624,7 @@ end)
 pcall(function()
     Window:EditOpenButton({
         Enabled = true,
-        Title = "Dragon Hub X Lite",
+        Title = "Zen Hub",
         Icon = "Scale",
         CornerRadius = UDim.new(1, 0),
         StrokeThickness = 2,
@@ -1273,7 +1273,7 @@ local function kfcPlay(cat)
     KFC.loading = my
     local ok, err = pcall(kfcPlayInner, cat, my)
     if KFC.loading == my then KFC.loading = nil end
-    if not ok then warn("[Dragon Hub X Lite] Emote:", err) end
+    if not ok then warn("[Zen Hub] Emote:", err) end
     -- Falhou em carregar: espera 2s antes de tentar de novo.
     local h = getHum()
     if my == KFC.token and KFC.trackId ~= cat and Char.animator and h and h.Health > 0 then
@@ -2119,7 +2119,7 @@ toggles.hug = PlayerTab:Toggle({
 
 toggles.haru = PlayerTab:Toggle({
     Title = "Hug Haruzinha",
-    Desc = "Sim, esse emote é legal",
+    Desc = "Te Amo bb , Princesa , Amor da minha vida , sem vc eu não sou nada",
     Value = false,
     Callback = function(value) onToggle("haru", value) end,
 })
@@ -2637,7 +2637,7 @@ function runRemote(url)
     end)
     if not ok then
         last[url] = nil
-        warn("[Dragon Hub X Lite] Falha ao carregar:", err)
+        warn("[Zen Hub] Falha ao carregar:", err)
         notify("Falha ao carregar o script externo.")
     end
 end
@@ -2947,38 +2947,36 @@ end
 
 ENV.DragonHubLite_Unload = Unload
 
--- Remove só os sons que estão tocando agora (no seu aparelho).
--- Uma passada por clique: sem loop e sem escutar sons novos.
+-- Silencia só os sons que estão tocando agora (no seu aparelho).
+-- Só zera o volume: não para o som, não mexe em grupos e não deixa nada ligado
+-- depois. Parar o som fazia os scripts do jogo religarem em loop (lag).
 task.spawn(function()
     local SoundService = game:GetService("SoundService")
     local busy = false
 
+    -- Se a versão anterior deixou um grupo para trás, apaga.
+    local old = SoundService:FindFirstChild("DragonHubMudo")
+    if old then pcall(old.Destroy, old) end
+
     local function removeCurrent()
-        local mute = SoundService:FindFirstChild("DragonHubMudo")
-        if not mute then
-            mute = Instance.new("SoundGroup")
-            mute.Name = "DragonHubMudo"
-            mute.Volume = 0
-            mute.Parent = SoundService
-        end
         local roots = {
             WS, SoundService, game:GetService("ReplicatedStorage"),
             LP:FindFirstChildOfClass("PlayerGui"), LP:FindFirstChildOfClass("PlayerScripts"),
         }
-        local count, seen = 0, 0
+        local count, t0 = 0, clock()
         for _, root in pairs(roots) do
-            for _, d in ipairs(root:GetDescendants()) do
-                local sound = d:IsA("Sound")
-                if (sound or d:IsA("AudioPlayer")) and d.IsPlaying then
-                    pcall(function()
-                        d.Volume = 0
-                        if sound then d.SoundGroup = mute end -- continua mudo se o jogo tocar de novo
-                        d:Stop()
-                        count = count + 1
-                    end)
+            local list = root:GetDescendants()
+            for i = 1, #list do
+                local d = list[i]
+                if (d:IsA("Sound") or d:IsA("AudioPlayer")) and d.IsPlaying and d.Volume > 0 then
+                    d.Volume = 0
+                    count = count + 1
                 end
-                seen = seen + 1
-                if seen % 3000 == 0 then task.wait() end
+                -- no máximo ~2 ms por frame: o jogo não trava durante a passada
+                if i % 200 == 0 and clock() - t0 > 0.002 then
+                    task.wait()
+                    t0 = clock()
+                end
             end
         end
         return count
@@ -2994,11 +2992,11 @@ task.spawn(function()
                 local ok, n = pcall(removeCurrent)
                 busy = false
                 if not ok then
-                    notify("Não foi possível remover os sons.")
+                    notify("Não foi possível silenciar os sons.")
                 elseif n == 0 then
                     notify("Nenhum som tocando agora.")
                 else
-                    notify(n .. " som(ns) removido(s).")
+                    notify(n .. " som(ns) silenciado(s).")
                 end
             end)
         end,
