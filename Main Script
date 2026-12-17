@@ -563,22 +563,26 @@ if UIS.TouchEnabled then
         local b = Instance.new("TextButton")
         b.AnchorPoint = Vector2.new(1, 0)
         b.Position = UDim2.new(1, -10, 0.5, y)
-        b.Size = UDim2.fromOffset(96, 34)
-        b.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+        b.Size = UDim2.fromOffset(104, 38)
+        b.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+        b.BackgroundTransparency = 0.35
         b.BorderSizePixel = 0
         b.AutoButtonColor = false
         b.TextColor3 = Color3.fromRGB(255, 255, 255)
-        b.Font = Enum.Font.SourceSans
-        b.TextSize = 17
+        b.Font = Enum.Font.GothamMedium
+        b.TextSize = 15
         b.Text = text
         b.Visible = false
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 8)
+        corner.Parent = b
         b.Parent = MOB.gui
         return b
     end
 
     MOB.dk = mkBtn("Dropkick", 0)
-    MOB.up = mkBtn("Up", 30)
-    MOB.down = mkBtn("Down", 60)
+    MOB.up = mkBtn("Up", 44)
+    MOB.down = mkBtn("Down", 88)
 
     local function hold(btn, key)
         btn.InputBegan:Connect(function(i)
@@ -1430,6 +1434,9 @@ local function kfcStart(kind)
     KFC.missing = nil
     if kfcPostConn then kfcPostConn:Disconnect() end
     kfcPostConn = Heartbeat:Connect(kfcPost)
+    if ORB.on then
+        notify("Começa quando desligar o Matar Todos / Selecionado.")
+    end
     kfcMove() -- vai na hora, sem esperar o próximo frame
     return true
 end
@@ -2274,9 +2281,9 @@ restoreTools = function()
 
     local pending, any = pendingWanted()
     if any and not TOOL.scanned then
-        TOOL.scanned = true
         pcall(scanWorld, bp, pending, 3)
-        if token ~= TOOL.token then return end
+        if token ~= TOOL.token or not bp.Parent then return end
+        TOOL.scanned = true
         for name in pairs(pending) do TOOL.missed[name] = true end
     end
 end
@@ -2708,7 +2715,13 @@ local function Unload()
     if clickConn then clickConn:Disconnect(); clickConn = nil end
     if LOOP.conn then LOOP.conn:Disconnect(); LOOP.conn = nil end
     if kfcPostConn then kfcPostConn:Disconnect(); kfcPostConn = nil end
-    speedSet = false
+    if speedSet then
+        speedSet = false
+        local h = getHum()
+        if h then
+            pcall(function() h.WalkSpeed = game:GetService("StarterPlayer").CharacterWalkSpeed end)
+        end
+    end
 
     restoreClearance()
     dkUI(false)
