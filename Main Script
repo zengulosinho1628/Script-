@@ -613,6 +613,15 @@ local Window = WindUI:CreateWindow({
 Guest.waiting = false
 
 pcall(function()
+    Window:Tag({
+        Title = "Haru X Zen",
+        Icon = "github",
+        Color = Color3.fromHex("#30ff6a"),
+        Radius = 0, -- from 0 to 13
+    })
+end)
+
+pcall(function()
     Window:EditOpenButton({
         Enabled = true,
         Title = "Dragon Hub X Lite",
@@ -2110,7 +2119,7 @@ toggles.hug = PlayerTab:Toggle({
 
 toggles.haru = PlayerTab:Toggle({
     Title = "Hug Haruzinha",
-    Desc = "não haru, eu não vou usar isso.",
+    Desc = "Sim, esse emote é legal",
     Value = false,
     Callback = function(value) onToggle("haru", value) end,
 })
