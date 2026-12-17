@@ -48,7 +48,9 @@ local HST = Enum.HumanoidStateType
 local RFT = Enum.RaycastFilterType
 local HRT = Enum.HumanoidRigType
 
-local OC = { SPEED = 68, RADIUS = 1, DELAY = 0.1, MIN_FRAMES = 4, SPIN = 50000 }
+-- SWEEP_SPEED / SWEEP_DIST: no "Matar Todos" você também vai e volta em direções
+-- aleatórias (leste/oeste, lado, diagonal, pra cima) a 68 studs/s, por 7 studs.
+local OC = { SPEED = 68, RADIUS = 1, DELAY = 0.1, MIN_FRAMES = 4, SPIN = 50000, SWEEP_SPEED = 68, SWEEP_DIST = 7 }
 local DK_SPIN = 50000
 local SPEED_MAX = 67
 local DK_TILT_LIMIT = 0.95
@@ -162,6 +164,9 @@ local ORB = {
     visited = weakSet(),
     exceptionOn = false,
     exceptions = {},
+    dir = nil,   -- direção atual da varredura (Matar Todos)
+    off = 0,     -- distância já percorrida nessa direção (0 a SWEEP_DIST)
+    sign = 1,    -- 1 = indo, -1 = voltando
 }
 
 local DK_ACTIVE = false
@@ -443,37 +448,78 @@ end
 -- NO CLIP AGRESSIVO (só quando o No Clip do usuário está ligado)
 -- 1) Peças de TODOS os outros jogadores ficam sem colisão no seu cliente.
 -- 2) Anti-fling: velocidade/rotação absurda é zerada e você volta para a
---    última posição boa (antes e depois da física).
+--    última posição boa (depois da física).
 -- 3) Trava de empurrão: nada te move além da sua própria velocidade.
 -- O Dropkick, o Matar Todos e o Seguir NÃO são afetados.
+--
+-- OTIMIZAÇÃO (anti-lag): antes, a cada frame o script chamava GetPlayers() e
+-- GetChildren() de cada personagem (criando tabelas novas 60x por segundo).
+-- Agora a lista de peças dos outros jogadores é montada UMA vez e mantida por
+-- eventos (DescendantAdded/Removing). O loop por frame só lê a lista pronta.
 ----------------------------------------------------------------
-local OTH = { orig = weakSet() }
+local OTH = { orig = weakSet(), list = {}, idx = {}, recs = {}, on = false, pa = nil, pr = nil }
 
-function OTH.part(p)
-    if p.CanCollide then
-        OTH.orig[p] = true
-        p.CanCollide = false
+function OTH.add(d)
+    if d:IsA("BasePart") and not OTH.idx[d] then
+        local n = #OTH.list + 1
+        OTH.list[n] = d
+        OTH.idx[d] = n
     end
 end
 
-function OTH.noCollide()
-    local plrs = Players:GetPlayers()
-    for i = 1, #plrs do
-        local plr = plrs[i]
-        if plr ~= LP then
-            local c = plr.Character
-            if c then
-                local kids = c:GetChildren()
-                for j = 1, #kids do
-                    local d = kids[j]
-                    if d:IsA("BasePart") then
-                        OTH.part(d)
-                    elseif d:IsA("Tool") then
-                        local hd = d:FindFirstChild("Handle")
-                        if hd and hd:IsA("BasePart") then OTH.part(hd) end
-                    end
-                end
+function OTH.drop(d)
+    local i = OTH.idx[d]
+    if not i then return end
+    local list = OTH.list
+    local n = #list
+    local last = list[n]
+    list[i] = last
+    OTH.idx[last] = i
+    list[n] = nil
+    OTH.idx[d] = nil
+end
+
+function OTH.hookChar(plr, char)
+    local rec = OTH.recs[plr]
+    if not rec then return end
+    if rec.a then rec.a:Disconnect() rec.a = nil end
+    if rec.b then rec.b:Disconnect() rec.b = nil end
+    if not char then return end
+    local d = char:GetDescendants()
+    for i = 1, #d do OTH.add(d[i]) end
+    rec.a = char.DescendantAdded:Connect(OTH.add)
+    rec.b = char.DescendantRemoving:Connect(OTH.drop)
+end
+
+function OTH.hookPlayer(plr)
+    if plr == LP or OTH.recs[plr] then return end
+    local rec = {}
+    OTH.recs[plr] = rec
+    rec.c = plr.CharacterAdded:Connect(function(char) OTH.hookChar(plr, char) end)
+    if plr.Character then OTH.hookChar(plr, plr.Character) end
+end
+
+function OTH.unhookPlayer(plr)
+    local rec = OTH.recs[plr]
+    if not rec then return end
+    OTH.recs[plr] = nil
+    if rec.a then rec.a:Disconnect() end
+    if rec.b then rec.b:Disconnect() end
+    if rec.c then rec.c:Disconnect() end
+end
+
+-- Só lê a lista pronta e escreve quando a peça realmente voltou a colidir.
+function OTH.step()
+    local list = OTH.list
+    for i = #list, 1, -1 do
+        local p = list[i]
+        if p.Parent then
+            if p.CanCollide then
+                OTH.orig[p] = true
+                p.CanCollide = false
             end
+        else
+            OTH.drop(p)
         end
     end
 end
@@ -485,6 +531,25 @@ function OTH.restore()
     end
 end
 
+function OTH.start()
+    if OTH.on then return end
+    OTH.on = true
+    for _, p in ipairs(Players:GetPlayers()) do OTH.hookPlayer(p) end
+    OTH.pa = Players.PlayerAdded:Connect(OTH.hookPlayer)
+    OTH.pr = Players.PlayerRemoving:Connect(OTH.unhookPlayer)
+end
+
+function OTH.stop()
+    if not OTH.on then return end
+    OTH.on = false
+    if OTH.pa then OTH.pa:Disconnect() OTH.pa = nil end
+    if OTH.pr then OTH.pr:Disconnect() OTH.pr = nil end
+    for plr in pairs(OTH.recs) do OTH.unhookPlayer(plr) end
+    OTH.list = {}
+    OTH.idx = {}
+    OTH.restore()
+end
+
 local AF = {
     safe = nil,
     LIN = 85,    -- velocidade horizontal máxima aceita (studs/s)
@@ -494,6 +559,7 @@ local AF = {
     IDLE = 6,    -- parado no chão: qualquer deslize acima disso é zerado
 }
 
+-- Roda só no Heartbeat (uma vez por frame, depois da física).
 afStep = function()
     if not NC.src.user or DK_ACTIVE or ORB.on or KFC.on then
         AF.safe = nil
@@ -525,9 +591,7 @@ afStep = function()
         root.AssemblyLinearVelocity = V3(0, lv.Y, 0)
     end
 
-    if av.Magnitude > 1 then
-        root.AssemblyAngularVelocity = ZERO
-    end
+    -- (não mexe mais na rotação normal: zerar isso todo frame travava o giro do boneco)
 
     AF.safe = root.CFrame
 end
@@ -550,12 +614,8 @@ ncStep = function()
         end
     end
 
-    if src.user then
-        OTH.noCollide()
-        afStep()
-    elseif next(OTH.orig) then
-        OTH.restore()
-    end
+    -- Peças dos outros jogadores (lista em cache, sem criar tabelas).
+    if OTH.on then OTH.step() end
 
     -- Só o Dropkick mexe nas peças do mapa. O No Clip normal altera apenas
     -- o seu boneco, então o chão nunca é desativado.
@@ -578,6 +638,13 @@ end
 
 local function setNoclip(source, on)
     NC.src[source] = on or nil
+
+    -- Os hooks dos outros jogadores só existem enquanto o No Clip do usuário está ligado.
+    local wantOth = NC.src.user and true or false
+    if wantOth ~= OTH.on then
+        if wantOth then OTH.start() else OTH.stop() end
+    end
+
     local need = next(NC.src) ~= nil
     if need == LOOP.noclip then return end
     LOOP.noclip = need
@@ -1113,6 +1180,28 @@ local function orbShuffle(list)
     return list
 end
 
+-- Direções da varredura do "Matar Todos": 8 horizontais (leste, oeste, norte, sul
+-- e as diagonais), 8 diagonais pra cima e uma reta pra cima.
+local SWEEP_DIRS = {}
+do
+    for i = 0, 7 do
+        local a = i * math.pi / 4
+        local x, z = cos(a), sin(a)
+        SWEEP_DIRS[#SWEEP_DIRS + 1] = V3(x, 0, z)
+        SWEEP_DIRS[#SWEEP_DIRS + 1] = V3(x, 1, z).Unit
+    end
+    SWEEP_DIRS[#SWEEP_DIRS + 1] = V3(0, 1, 0)
+end
+
+local function orbPickDir()
+    local d = SWEEP_DIRS[math.random(#SWEEP_DIRS)]
+    -- evita repetir a mesma direção duas vezes seguidas
+    if d == ORB.dir and #SWEEP_DIRS > 1 then
+        d = SWEEP_DIRS[math.random(#SWEEP_DIRS)]
+    end
+    return d
+end
+
 local function orbRebuildQueue()
     local list = {}
     for _, p in ipairs(Players:GetPlayers()) do
@@ -1186,7 +1275,27 @@ orbStep = function(dt)
     local a = (ORB.angle + OC.SPEED * dt) % pi2
     ORB.angle = a
     local tp = tr.Position
-    root.CFrame = CF(tp.X + cos(a) * OC.RADIUS, tp.Y, tp.Z + sin(a) * OC.RADIUS) * CFrame.Angles(0, a, 0)
+
+    -- Matar Todos: além de girar, vai e volta SWEEP_DIST studs numa direção aleatória
+    -- a SWEEP_SPEED studs/s. A cada ida-e-volta completa sorteia uma direção nova.
+    local ox, oy, oz = 0, 0, 0
+    if ORB.mode == "all" then
+        if not ORB.dir then ORB.dir = orbPickDir() end
+        local off = ORB.off + ORB.sign * OC.SWEEP_SPEED * dt
+        if off >= OC.SWEEP_DIST then
+            off = OC.SWEEP_DIST
+            ORB.sign = -1
+        elseif off <= 0 then
+            off = 0
+            ORB.sign = 1
+            ORB.dir = orbPickDir()
+        end
+        ORB.off = off
+        local d = ORB.dir
+        ox, oy, oz = d.X * off, d.Y * off, d.Z * off
+    end
+
+    root.CFrame = CF(tp.X + cos(a) * OC.RADIUS + ox, tp.Y + oy, tp.Z + sin(a) * OC.RADIUS + oz) * CFrame.Angles(0, a, 0)
     root.AssemblyLinearVelocity = ZERO
     local av = root.AssemblyAngularVelocity
     if abs(av.Y - OC.SPIN) > 1 or av.X * av.X + av.Z * av.Z > 1 then
@@ -1213,6 +1322,9 @@ orbStop = function()
     ORB.target = nil
     ORB.queue = {}
     ORB.visited = weakSet()
+    ORB.dir = nil
+    ORB.off = 0
+    ORB.sign = 1
     LOOP.orb = false
     loopRefresh()
     setNoclip("orbit", nil)
@@ -1234,6 +1346,9 @@ orbStart = function(mode)
     ORB.target = nil
     ORB.visited = weakSet()
     ORB.queue = {}
+    ORB.dir = nil
+    ORB.off = 0
+    ORB.sign = 1
     if mode == "all" then
         orbRebuildQueue()
     else
@@ -1842,7 +1957,7 @@ PlayerTab:Toggle({
 
 PlayerTab:Toggle({
     Title = "Matar Todos",
-    Desc = "Mata todos os jogadores",
+    Desc = "Mata todos os jogadores (gira e vai e volta 7 studs em direções aleatórias)",
     Value = false,
     Callback = function(value)
         if value then
@@ -2930,7 +3045,7 @@ local function Unload()
         end
     end
 
-    OTH.restore()
+    pcall(OTH.stop)
     restoreClearance()
     dkUI(false)
     avUI(false)
