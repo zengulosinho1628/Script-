@@ -468,6 +468,7 @@ end
 
 local function setNoclip(source, on)
     NC.src[source] = on or nil
+    if NC.srcHook then NC.srcHook() end
     local need = next(NC.src) ~= nil
     if need == LOOP.noclip then return end
     LOOP.noclip = need
@@ -1756,12 +1757,119 @@ PlayerTab:Slider({
     end,
 })
 
-PlayerTab:Toggle({
-    Title = "No Clip",
-    Desc = "Atravesse jogadores e paredes",
-    Value = false,
-    Callback = function(value) setNoclip("user", value or nil) end,
-})
+-- No Clip + anti-fling: desliga (só no seu aparelho) a colisão dos outros
+-- jogadores antes da física e anula empurrões absurdos.
+do
+    local FLING_SPEED = 250 -- velocidade para o lado/cima que conta como fling
+    local FLING_SPIN = 60   -- giro que conta como fling
+    local AF = { on = false, chars = {}, changed = {}, conns = {}, sweep = 0 }
+
+    local function watch(char)
+        local e = { list = {} }
+        local function add(d)
+            if d:IsA("BasePart") then e.list[#e.list + 1] = d end
+        end
+        for _, d in ipairs(char:GetDescendants()) do add(d) end
+        e.conn = char.DescendantAdded:Connect(add)
+        AF.chars[char] = e
+        return e
+    end
+
+    local function restore()
+        for p in pairs(AF.changed) do
+            if p.Parent then p.CanCollide = true end
+            AF.changed[p] = nil
+        end
+        for char, e in pairs(AF.chars) do
+            e.conn:Disconnect()
+            AF.chars[char] = nil
+        end
+    end
+
+    -- Antes da física: ninguém encosta em você.
+    local function block()
+        if NC.src.dropkick or NC.src.orbit then return end
+        local now = clock()
+        if now >= AF.sweep then
+            AF.sweep = now + 2
+            for char, e in pairs(AF.chars) do
+                if not char.Parent then
+                    e.conn:Disconnect()
+                    AF.chars[char] = nil
+                end
+            end
+            for p in pairs(AF.changed) do
+                if not p.Parent then AF.changed[p] = nil end
+            end
+        end
+        for _, plr in ipairs(Players:GetPlayers()) do
+            local char = plr ~= LP and plr.Character
+            if char then
+                local list = (AF.chars[char] or watch(char)).list
+                for i = 1, #list do
+                    local p = list[i]
+                    if p.CanCollide then
+                        p.CanCollide = false
+                        AF.changed[p] = true
+                    end
+                end
+            end
+        end
+    end
+
+    -- Depois da física: se algo ainda te arremessar, volta para onde estava.
+    local function guard()
+        local root, h = getRoot(), getHum()
+        if NC.src.dropkick or NC.src.orbit or NC.src.kfc
+            or not root or not h or h.Health <= 0 or h.SeatPart then
+            AF.safe = nil
+            return
+        end
+        if AF.root ~= root then AF.root, AF.safe = root, nil end
+        local v = root.AssemblyLinearVelocity
+        if v.X * v.X + v.Z * v.Z > FLING_SPEED * FLING_SPEED or v.Y > FLING_SPEED
+            or root.AssemblyAngularVelocity.Magnitude > FLING_SPIN then
+            root.AssemblyLinearVelocity = ZERO
+            root.AssemblyAngularVelocity = ZERO
+            if AF.safe then root.CFrame = AF.safe end
+        else
+            AF.safe = root.CFrame
+        end
+    end
+
+    local function setAntiFling(value)
+        if value == AF.on then return end
+        AF.on = value
+        if value then
+            AF.conns[1] = Stepped:Connect(block)
+            AF.conns[2] = Heartbeat:Connect(guard)
+            block() -- vale na hora
+        else
+            for i = #AF.conns, 1, -1 do
+                AF.conns[i]:Disconnect()
+                AF.conns[i] = nil
+            end
+            AF.safe, AF.root = nil, nil
+            restore()
+        end
+    end
+
+    -- Dropkick/órbita precisam da colisão: devolve antes de eles começarem.
+    NC.srcHook = function()
+        if AF.on and (NC.src.dropkick or NC.src.orbit) then restore() end
+    end
+    GM:add(function() setAntiFling(false) end)
+
+    PlayerTab:Toggle({
+        Title = "No Clip",
+        Desc = "Atravesse jogadores e paredes",
+        Value = false,
+        Callback = function(value)
+            setNoclip("user", value or nil)
+            setAntiFling(value and true or false)
+        end,
+    })
+end
 
 PlayerTab:Toggle({
     Title = "Anti Void",
@@ -2830,75 +2938,62 @@ end
 
 ENV.DragonHubLite_Unload = Unload
 
--- Volume dos sons do jogo (só no seu aparelho). Usa um SoundGroup: não mexe
--- no volume de cada som, então no 1 tudo volta ao normal.
+-- Remove só os sons que estão tocando agora (no seu aparelho).
+-- Uma passada por clique: sem loop e sem escutar sons novos.
 task.spawn(function()
     local SoundService = game:GetService("SoundService")
-    local group = SoundService:FindFirstChild("DragonHubVolume")
-    local level, run = 1, 0
-    local bases, conns = {}, {} -- bases: volume original dos grupos do jogo
+    local busy = false
 
-    local function route(s)
-        if level >= 1 or not s:IsA("Sound") then return end
-        local g = s.SoundGroup
-        if not g then
-            s.SoundGroup = group
-            return
+    local function removeCurrent()
+        local mute = SoundService:FindFirstChild("DragonHubMudo")
+        if not mute then
+            mute = Instance.new("SoundGroup")
+            mute.Name = "DragonHubMudo"
+            mute.Volume = 0
+            mute.Parent = SoundService
         end
-        while g.Parent and g.Parent:IsA("SoundGroup") do g = g.Parent end
-        if g ~= group and bases[g] == nil then
-            bases[g] = g.Volume
-            g.Volume = bases[g] * level
-        end
-    end
-
-    local function apply(s)
-        pcall(route, s)
-    end
-
-    local function setVolume(value)
-        level = clamp(tonumber(value) or 1, 0, 1)
-        if not group then
-            if level >= 1 then return end
-            group = Instance.new("SoundGroup")
-            group.Name = "DragonHubVolume"
-            group.Parent = SoundService
-        end
-        group.Volume = level
-        for g, base in pairs(bases) do g.Volume = base * level end
-
-        if level >= 1 then
-            run = run + 1
-            for i = #conns, 1, -1 do conns[i]:Disconnect(); conns[i] = nil end
-            bases = {}
-            return
-        end
-        if #conns > 0 then return end
-
-        local roots = { WS, SoundService, LP:FindFirstChildOfClass("PlayerGui") }
-        for _, root in ipairs(roots) do
-            conns[#conns + 1] = root.DescendantAdded:Connect(apply)
-        end
-        local my = run
-        task.spawn(function()
-            for _, root in ipairs(roots) do
-                for i, d in ipairs(root:GetDescendants()) do
-                    if my ~= run then return end
-                    apply(d)
-                    if i % 500 == 0 then task.wait() end
+        local roots = {
+            WS, SoundService, game:GetService("ReplicatedStorage"),
+            LP:FindFirstChildOfClass("PlayerGui"), LP:FindFirstChildOfClass("PlayerScripts"),
+        }
+        local count, seen = 0, 0
+        for _, root in pairs(roots) do
+            for _, d in ipairs(root:GetDescendants()) do
+                local sound = d:IsA("Sound")
+                if (sound or d:IsA("AudioPlayer")) and d.IsPlaying then
+                    pcall(function()
+                        d.Volume = 0
+                        if sound then d.SoundGroup = mute end -- continua mudo se o jogo tocar de novo
+                        d:Stop()
+                        count = count + 1
+                    end)
                 end
+                seen = seen + 1
+                if seen % 3000 == 0 then task.wait() end
             end
-        end)
+        end
+        return count
     end
 
-    PlusTab:Slider({
-        Title = "Volume dos efeitos/música",
-        Desc = "Volume dos sons do jogo",
-        Step = 0.05,
-        Value = { Min = 0, Max = 1, Default = 1 },
-        Callback = setVolume,
+    PlusTab:Button({
+        Title = "Remover Efeitos/Músicas Atuais",
+        Desc = "Silencia o que está tocando agora",
+        Callback = function()
+            if busy then return end
+            busy = true
+            task.spawn(function()
+                local ok, n = pcall(removeCurrent)
+                busy = false
+                if not ok then
+                    notify("Não foi possível remover os sons.")
+                elseif n == 0 then
+                    notify("Nenhum som tocando agora.")
+                else
+                    notify(n .. " som(ns) removido(s).")
+                end
+            end)
+        end,
     })
-    GM:add(function() setVolume(1) end)
 end)
 
 -- Aviso quando um jogador permitido entra (só por evento, sem loop).
