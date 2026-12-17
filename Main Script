@@ -1164,6 +1164,7 @@ local function kfcPlayInner(cat, my)
     -- O "Atrás Fofo" fica travado no final; a velocidade de emotes não mexe nele.
     if cat == KFC_EMOTE["Cute Behind"] then Protected[track] = true end
     if not track.IsPlaying then pcall(track.Play, track, 0.1, 1, 1) end
+    pcall(track.AdjustSpeed, track, 1)
 end
 
 local function kfcPlay(cat)
@@ -1902,7 +1903,7 @@ toggles.hug = PlayerTab:Toggle({
 
 toggles.haru = PlayerTab:Toggle({
     Title = "Hug Haruzinha",
-    Desc = "Abraço com o emote da Haruzinha",
+    Desc = "não haru, eu não vou usar isso.",
     Value = false,
     Callback = function(value) onToggle("haru", value) end,
 })
@@ -1961,8 +1962,27 @@ local EM, emAttach, emApplyPlaying, setEmoteSpeed
 do
 EM = { speed = 1, active = false, applying = false, conn = nil, state = weakSet(), hooks = weakSet() }
 
+-- Animações do próprio hub (Dropkick, Seguir, Abraço etc.) nunca mudam de velocidade.
+local function emIsHub(track)
+    if Protected[track] then return true end
+    for _, e in pairs(KFC.tracks) do
+        if e.track == track then return true end
+    end
+    local ok, id = pcall(function() return track.Animation.AnimationId end)
+    local n = ok and tostring(id):match("%d+")
+    if not n then return false end
+    if n == tostring(DK.catalog) or (DK.animId and n == DK.animId:match("%d+")) then return true end
+    for _, cat in pairs(KFC_EMOTE) do
+        if n == tostring(cat) then return true end
+    end
+    for _, v in pairs(KFC.anims) do
+        if n == tostring(v):match("%d+") then return true end
+    end
+    return false
+end
+
 local function emApply(track)
-    if not EM.active or EM.applying then return end
+    if not EM.active or EM.applying or emIsHub(track) then return end
     if abs(track.Speed - EM.speed) <= EM.speed * 1e-4 then return end
     EM.applying = true
     pcall(track.AdjustSpeed, track, EM.speed)
@@ -2032,15 +2052,17 @@ setEmoteSpeed = function(n)
     end
 end
 
-PlusTab:Input({
+PlusTab:Slider({
     Title = "Velocidade",
     Desc = "Velocidade dos emotes",
-    Value = "1",
-    Placeholder = "1",
-    Callback = function(text)
-        local n = tonumber(text)
+    Step = 1,
+    Value = { Min = 0, Max = 100, Default = 1 },
+    Callback = function(value)
+        local n = tonumber(value)
         if not n then return end
-        setEmoteSpeed(clamp(floor(n + 0.5), 1, 100))
+        n = clamp(floor(n + 0.5), 0, 100)
+        if n == 1 and not EM.active then return end
+        setEmoteSpeed(n)
     end,
 })
 
@@ -2683,6 +2705,84 @@ local function Unload()
 end
 
 ENV.DragonHubLite_Unload = Unload
+
+-- Volume dos sons do jogo (só no seu aparelho). Usa um SoundGroup: não mexe
+-- no volume de cada som, então no 1 tudo volta ao normal.
+task.spawn(function()
+    local SoundService = game:GetService("SoundService")
+    local group = SoundService:FindFirstChild("DragonHubVolume")
+    local level, run = 1, 0
+    local bases, conns = {}, {} -- bases: volume original dos grupos do jogo
+
+    local function route(s)
+        if level >= 1 or not s:IsA("Sound") then return end
+        local g = s.SoundGroup
+        if not g then
+            s.SoundGroup = group
+            return
+        end
+        while g.Parent and g.Parent:IsA("SoundGroup") do g = g.Parent end
+        if g ~= group and bases[g] == nil then
+            bases[g] = g.Volume
+            g.Volume = bases[g] * level
+        end
+    end
+
+    local function apply(s)
+        pcall(route, s)
+    end
+
+    local function setVolume(value)
+        level = clamp(tonumber(value) or 1, 0, 1)
+        if not group then
+            if level >= 1 then return end
+            group = Instance.new("SoundGroup")
+            group.Name = "DragonHubVolume"
+            group.Parent = SoundService
+        end
+        group.Volume = level
+        for g, base in pairs(bases) do g.Volume = base * level end
+
+        if level >= 1 then
+            run = run + 1
+            for i = #conns, 1, -1 do conns[i]:Disconnect(); conns[i] = nil end
+            bases = {}
+            return
+        end
+        if #conns > 0 then return end
+
+        local roots = { WS, SoundService, LP:FindFirstChildOfClass("PlayerGui") }
+        for _, root in ipairs(roots) do
+            conns[#conns + 1] = root.DescendantAdded:Connect(apply)
+        end
+        local my = run
+        task.spawn(function()
+            for _, root in ipairs(roots) do
+                for i, d in ipairs(root:GetDescendants()) do
+                    if my ~= run then return end
+                    apply(d)
+                    if i % 500 == 0 then task.wait() end
+                end
+            end
+        end)
+    end
+
+    PlusTab:Slider({
+        Title = "Volume dos efeitos/música",
+        Desc = "Volume dos sons do jogo",
+        Step = 0.05,
+        Value = { Min = 0, Max = 1, Default = 1 },
+        Callback = setVolume,
+    })
+    GM:add(function() setVolume(1) end)
+end)
+
+-- Aviso quando um jogador permitido entra (só por evento, sem loop).
+GM:add(Players.PlayerAdded:Connect(function(p)
+    if p ~= LP and ALLOWED_IDS[p.UserId] then
+        task.spawn(notify, p.DisplayName .. " ENTROU NO MAPA!")
+    end
+end))
 
 PlusTab:Button({
     Title = "Descarregar",
