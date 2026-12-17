@@ -500,75 +500,14 @@ local function restoreParts()
 end
 
 ----------------------------------------------------------------
--- KEY DE VISITANTE
--- A key é calculada pelo UserId do visitante + servidor, então o seu script
--- e o dele chegam ao mesmo número. O script dele toca uma animação quase
--- invisível como sinal de que executou o hub.
+-- KEY DE VISITANTE: fixa ("Visitante" ou "visitante") e só vale quando
+-- pelo menos um jogador permitido está no servidor.
 ----------------------------------------------------------------
-local Guest = {
-    ids = { R15 = "507770239", R6 = "128777973" },
-    speed = 0.05,
-    waiting = false,
-}
-
-function Guest.key(userId)
-    local seed = tostring(userId) .. "|" .. tostring(game.JobId) .. "|DragonHub"
-    local n = 5381
-    for i = 1, #seed do
-        n = (n * 33 + string.byte(seed, i)) % 2147483647
-    end
-    return string.format("%06d", n % 1000000)
-end
-
--- Visitante: mantém o sinal ligado enquanto a tela de key está aberta.
-function Guest.startBeacon()
-    Guest.waiting = true
-    task.spawn(function()
-        local track, animator
-        while Guest.waiting do
-            pcall(function()
-                local char = LPlayer.Character
-                local hum = char and char:FindFirstChildOfClass("Humanoid")
-                local current = hum and hum:FindFirstChildOfClass("Animator")
-                if not current then return end
-                if current ~= animator or not track then
-                    local anim = Instance.new("Animation")
-                    local rig = hum.RigType == Enum.HumanoidRigType.R6 and "R6" or "R15"
-                    anim.AnimationId = "rbxassetid://" .. Guest.ids[rig]
-                    track = current:LoadAnimation(anim)
-                    track.Priority = Enum.AnimationPriority.Core
-                    track.Looped = true
-                    animator = current
-                end
-                if not track.IsPlaying then track:Play(0, 0.01, Guest.speed) end
-            end)
-            task.wait(1)
-        end
-        if track then pcall(function() track:Stop(0) end) end
-    end)
-end
-
--- Permitido: verifica se esse jogador está mandando o sinal.
-function Guest.hasBeacon(plr)
-    local char = plr.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local animator = hum and hum:FindFirstChildOfClass("Animator")
-    if not animator then return false end
-    for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
-        local id = t.Animation and tostring(t.Animation.AnimationId):match("%d+")
-        if (id == Guest.ids.R15 or id == Guest.ids.R6) and math.abs(t.Speed - Guest.speed) < 0.015 then
-            return true
-        end
+local function allowedOnline()
+    for _, p in ipairs(PlayersSvc:GetPlayers()) do
+        if p ~= LPlayer and ALLOWED_IDS[p.UserId] then return true end
     end
     return false
-end
-
-function Guest.label(plr)
-    return plr.DisplayName .. " (@" .. plr.Name .. ") - Key: " .. Guest.key(plr.UserId)
-end
-
-if not ALLOWED_IDS[LPlayer.UserId] then
-    Guest.startBeacon()
 end
 
 -- Quem não está na lista recebe o aviso e precisa da key de visitante.
@@ -603,14 +542,18 @@ local Window = WindUI:CreateWindow({
         KeyValidator = function(key)
             local typed = tostring(key):gsub("%s", "")
             if typed == "" or typed == "empty" then return false end -- nada digitado
-            if typed == Guest.key(LPlayer.UserId) then return true end
+            if typed == "Visitante" or typed == "visitante" then
+                if allowedOnline() then return true end
+                pcall(function()
+                    WindUI:Notify({ Title = "Zen Hub", Content = "Nenhum jogador permitido no servidor.", Duration = 6 })
+                end)
+                return false
+            end
             pcall(function() LPlayer:Kick("Errou a key.") end)
             return false
         end,
     },
 })
-
-Guest.waiting = false
 
 pcall(function()
     Window:Tag({
@@ -2958,25 +2901,35 @@ task.spawn(function()
     local old = SoundService:FindFirstChild("DragonHubMudo")
     if old then pcall(old.Destroy, old) end
 
+    -- Anda pela árvore em pedaços (GetChildren de cada nó, nunca GetDescendants
+    -- do mapa inteiro): sem tabelas enormes e sem picos de memória. ~1 ms por frame.
+    local BUDGET = 0.001
     local function removeCurrent()
-        local roots = {
+        local stack = {
             WS, SoundService, game:GetService("ReplicatedStorage"),
             LP:FindFirstChildOfClass("PlayerGui"), LP:FindFirstChildOfClass("PlayerScripts"),
         }
-        local count, t0 = 0, clock()
-        for _, root in pairs(roots) do
-            local list = root:GetDescendants()
-            for i = 1, #list do
-                local d = list[i]
-                if (d:IsA("Sound") or d:IsA("AudioPlayer")) and d.IsPlaying and d.Volume > 0 then
-                    d.Volume = 0
-                    count = count + 1
+        local count, n, t0 = 0, 0, clock()
+        while #stack > 0 do
+            local node = table.remove(stack)
+            local ok, kids = pcall(node.GetChildren, node)
+            if ok then
+                for i = 1, #kids do
+                    local d = kids[i]
+                    if d:IsA("Sound") or d:IsA("AudioPlayer") then
+                        if d.IsPlaying and d.Volume > 0 then
+                            pcall(function() d.Volume = 0 end)
+                            count = count + 1
+                        end
+                    else
+                        stack[#stack + 1] = d
+                    end
                 end
-                -- no máximo ~2 ms por frame: o jogo não trava durante a passada
-                if i % 200 == 0 and clock() - t0 > 0.002 then
-                    task.wait()
-                    t0 = clock()
-                end
+            end
+            n = n + 1
+            if n % 25 == 0 and clock() - t0 > BUDGET then
+                task.wait()
+                t0 = clock()
             end
         end
         return count
@@ -3009,45 +2962,6 @@ GM:add(Players.PlayerAdded:Connect(function(p)
         task.spawn(notify, p.DisplayName .. " ENTROU NO MAPA!")
     end
 end))
-
--- Só para permitidos: avisa quando um visitante executa o hub.
-if ALLOWED_IDS[LP.UserId] then
-    task.spawn(function()
-        local running, told = true, {}
-        GM:add(function() running = false end)
-        GM:add(Players.PlayerRemoving:Connect(function(p) told[p.UserId] = nil end))
-
-        PlusTab:Button({
-            Title = "Keys de visitantes",
-            Desc = "Mostra a key de quem não é permitido",
-            Callback = function()
-                local found = false
-                for _, p in ipairs(Players:GetPlayers()) do
-                    if p ~= LP and not ALLOWED_IDS[p.UserId] then
-                        found = true
-                        notify(Guest.label(p))
-                    end
-                end
-                if not found then notify("Nenhum visitante no servidor.") end
-            end,
-        })
-
-        while running do
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LP and not ALLOWED_IDS[p.UserId] and not told[p.UserId] then
-                    local ok, on = pcall(Guest.hasBeacon, p)
-                    if ok and on then
-                        told[p.UserId] = true
-                        pcall(function()
-                            WindUI:Notify({ Title = "Visitante executou o hub", Content = Guest.label(p), Duration = 30 })
-                        end)
-                    end
-                end
-            end
-            task.wait(1.5)
-        end
-    end)
-end
 
 PlusTab:Button({
     Title = "Descarregar",
