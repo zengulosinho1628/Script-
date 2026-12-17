@@ -1,1 +1,1 @@
-# Script-
+Oque que tem no ovo do leao ? la eleeee oque que tem nu ovu du leaooooo la eliiiiii sera que tem a raposa ? A RAPOSA sera que tem o sapao  ? SAPAO sera que tem a baleia A BALEIA sera que tem um leao ? Nenhum dos 3 , sou muito lindo
