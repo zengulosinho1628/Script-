@@ -3,6 +3,7 @@ local ALLOWED_IDS = {
     [11193523075] = true,
     [7145723839] = true,
     [12036176785] = true,
+    [11882527141] = true,
 }
 
 local PlayersSvc = game:GetService("Players")
